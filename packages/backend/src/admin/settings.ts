@@ -11,6 +11,8 @@ import { sha256 } from "../lib/ids.ts";
 import { loadContact, type ContactSettings } from "../site/contact.ts";
 import { audit } from "../audit.ts";
 import { pushEnabled } from "../notify/deliver.ts";
+import { dailySchedule as loadDailySchedule } from "../reports/schedule.ts";
+export { setDailySchedule } from "../reports/schedule.ts";
 
 const MAX_QR_BYTES = 2 * 1024 * 1024;
 
@@ -35,8 +37,8 @@ export async function replaceContactQr(input: { slot: keyof ContactSettings; dat
 
 /** The settings page: contact QR codes, content push targets and paid-service budgets. */
 export async function settingsOverview(): Promise<BeforeJson<AdminSettings>> {
-  const [contact, targets, budgets] = await Promise.all([loadContact(), listTargets(), listBudgets()]);
-  return { contact, targets, budgets };
+  const [contact, targets, budgets, dailySchedule] = await Promise.all([loadContact(), listTargets(), listBudgets(), loadDailySchedule()]);
+  return { contact, targets, budgets, dailySchedule };
 }
 
 export async function listTargets(): Promise<BeforeJson<AdminNotifyTarget>[]> {

@@ -1,12 +1,11 @@
 import { ADMIN, SITE } from "@aihot/site";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import type { Route } from "./+types/settings";
 import type { AdminSettings } from "@aihot/contracts/admin";
 import { adminGet } from "../../lib/admin.server";
 import { useAdminAction } from "../../features/admin/action";
 import { bj, num } from "../../features/admin/format";
 import { AdminPage, Badge, Button, Card, DataTable, Input, ReasonDialog } from "../../features/admin/ui";
-import { toast } from "../../features/admin/toast";
 
 
 export async function loader({ request }: Route.LoaderArgs) {
@@ -15,37 +14,35 @@ export async function loader({ request }: Route.LoaderArgs) {
 
 export const meta: Route.MetaFunction = () => [{ title: `Configurações · Painel do ${SITE.name}` }];
 
-function QrSlot({ slot, label, src }: { slot: "wechatQr" | "feishuQr"; label: string; src: string | null }) {
+function DailyScheduleCard({ schedule }: { schedule: AdminSettings["dailySchedule"] }) {
   const { run, pending } = useAdminAction();
-  const input = useRef<HTMLInputElement>(null);
+  const [first, setFirst] = useState(schedule.first);
+  const [refresh, setRefresh] = useState(schedule.refresh.join(", "));
+  const list = refresh.split(/[,\s]+/).filter(Boolean);
+  const changed = first !== schedule.first || list.join(",") !== schedule.refresh.join(",");
   return (
-    <div className="flex items-center gap-4">
-      {src ? <img src={src} alt={label} className="size-28 rounded-card bg-white object-contain p-1.5 ring-1 ring-line" /> : <div className="flex size-28 shrink-0 items-center justify-center rounded-card bg-surface text-sm text-ink-4 ring-1 ring-line">Não definido</div>}
-      <div>
-        <div className="text-[14px] font-medium text-ink">{label}</div>
-        <div className="mt-0.5 break-all font-mono text-[11.5px] text-ink-4">{src}</div>
-        <input
-          ref={input}
-          type="file"
-          accept="image/png,image/jpeg,image/webp"
-          className="hidden"
-          onChange={async (e) => {
-            const file = e.target.files?.[0];
-            e.target.value = "";
-            if (!file) return;
-            if (file.size > 2 * 1024 * 1024) return toast("A imagem pode ter no máximo 2 MB", "error");
-            const image = await new Promise<string>((resolve, reject) => {
-              const reader = new FileReader();
-              reader.onload = () => resolve(String(reader.result));
-              reader.onerror = reject;
-              reader.readAsDataURL(file);
-            });
-            await run("POST", "/api/admin/settings/contact-qr", { slot, image }, { label: `qr-${slot}`, success: `${label} trocado; a página Sobre atualiza em até 5 minutos` });
-          }}
-        />
-        <Button className="mt-2" size="sm" busy={pending === `qr-${slot}`} onClick={() => input.current?.click()}>Trocar imagem</Button>
+    <Card title="Horários do resumo diário">
+      <div className="space-y-4 text-[13.5px]">
+        <label className="block">
+          <span className="font-medium text-ink">Primeiro resumo do dia</span>
+          <Input type="time" value={first} onChange={(e) => setFirst(e.target.value)} className="mt-1.5 w-32" />
+          <span className="mt-1 block text-[12.5px] text-ink-4">Cobre as 24 horas até este horário (Brasília).</span>
+        </label>
+        <label className="block">
+          <span className="font-medium text-ink">Atualizações ao longo do dia</span>
+          <Input value={refresh} onChange={(e) => setRefresh(e.target.value)} placeholder="12:00, 18:00, 22:00" className="mt-1.5 w-full" />
+          <span className="mt-1 block text-[12.5px] text-ink-4">Em cada horário, o resumo do dia é refeito incluindo o que saiu até ali. Separe por vírgula; deixe vazio para não atualizar.</span>
+        </label>
+        <Button
+          size="sm"
+          disabled={!changed}
+          busy={pending === "daily-schedule"}
+          onClick={() => run("PUT", "/api/admin/settings/daily-schedule", { first, refresh: list }, { label: "daily-schedule", success: "Horários do resumo diário salvos" })}
+        >
+          Salvar horários
+        </Button>
       </div>
-    </div>
+    </Card>
   );
 }
 
@@ -103,12 +100,6 @@ export default function SettingsAdmin({ loaderData: s }: Route.ComponentProps) {
   return (
     <AdminPage title="Configurações" subtitle="Configurações de operação que dá para trocar sem mexer no código. Toda alteração vai para a auditoria.">
       <div className="grid gap-5 xl:grid-cols-2">
-        <Card title="QR codes da página Sobre">
-          <div className="space-y-5">
-            <QrSlot slot="wechatQr" label="QR code da conta no WeChat" src={s.contact.wechatQr} />
-            <QrSlot slot="feishuQr" label="QR code do grupo no Feishu" src={s.contact.feishuQr} />
-          </div>
-        </Card>
         <Card title="Destinos de notificação" pad={false}>
           <DataTable
             rows={s.targets}
@@ -121,6 +112,7 @@ export default function SettingsAdmin({ loaderData: s }: Route.ComponentProps) {
             ]}
           />
         </Card>
+        <DailyScheduleCard schedule={s.dailySchedule} />
       </div>
       <Card className="mt-5" title="Limites de requisições pagas" right={<span>Usado: última 1 hora / últimas 24 horas</span>} pad={false}>
         <div className="overflow-x-auto">

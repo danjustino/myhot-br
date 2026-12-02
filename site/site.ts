@@ -9,7 +9,7 @@ import type { Founder } from "@aihot/contracts/site-config";
  * e o mensal no dia 1º de cada mês. Agendamento, janela das edições, alerta de edição faltando e todos os textos com horário leem daqui (os arquivos de public/ usam os marcadores
  * {{dailyTime}}, {{weeklyTime}}, {{monthlyTime}}); o agendamento verifica a cada meia hora, então use hora cheia ou meia hora.
  */
-export const EDITION_TIMES = { daily: "08:00", weekly: "10:00", monthly: "10:30" };
+export const EDITION_TIMES = { daily: "07:00", weekly: "10:00", monthly: "10:30" };
 
 /** "todo dia às 08:00", "toda segunda às 10:00", "todo dia 1º às 10:30": o horário de publicação escrito dentro das frases. */
 export const EDITION_WHEN = {

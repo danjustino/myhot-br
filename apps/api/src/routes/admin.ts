@@ -14,7 +14,7 @@ import { banFeedbackEmail, banSource, eraseFeedback, feedbackScreenshot, listFee
 import { requeueFailedArticles, runsOverview } from "@aihot/backend/admin/runs";
 import { resolveDelivery } from "@aihot/backend/notify/deliver";
 import { releaseReceipt } from "@aihot/backend/operations/recover";
-import { replaceContactQr, setTargetEnabled, settingsOverview, updateBudget } from "@aihot/backend/admin/settings";
+import { replaceContactQr, setDailySchedule, setTargetEnabled, settingsOverview, updateBudget } from "@aihot/backend/admin/settings";
 import { createSource, fetchAllNow, fetchNow, listSources, previewSource, previewStoredSource, sourceDetail, updateSource } from "@aihot/backend/admin/sources";
 import { sendProblem } from "../http/respond.ts";
 import { adminHandler } from "./admin-auth.ts";
@@ -112,6 +112,7 @@ export function registerAdmin(app: FastifyInstance) {
     const b = body<{ enabled: boolean; reason: string }>(req);
     return orNotFound(req, reply, await setTargetEnabled(param(req, "key"), !!b.enabled, b.reason, actorOf(admin)));
   }));
+  app.put("/api/admin/settings/daily-schedule", adminHandler(async (req, _reply, admin) => setDailySchedule(body(req) as never, actorOf(admin))));
   app.put("/api/admin/budgets/:service", adminHandler(async (req, _reply, admin) => updateBudget(param(req, "service"), body(req) as never, actorOf(admin))));
 
 

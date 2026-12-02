@@ -20,7 +20,9 @@ import { upsertMaterial } from "@aihot/backend/content/materials";
 import { stopBoss } from "@aihot/backend/jobs/queue";
 import { publishArticle } from "@aihot/backend/publication/publish";
 import { firstDaily, loadReport, v1Daily } from "@aihot/backend/publication/reports";
-import { composeDaily } from "@aihot/backend/reports/compose";
+import { composeDaily, refreshDueDaily } from "@aihot/backend/reports/compose";
+import { EDITION_TIMES } from "@aihot/site";
+import { beijingAt } from "@aihot/contracts/time";
 import { mergeStoryInto } from "@aihot/backend/events/merge";
 import { buildApp } from "../apps/api/src/app.ts";
 
@@ -186,4 +188,25 @@ test("the highlights never keep a selection out of the next issue, and never sho
   const c = await content(next);
   assert.ok(c.sections.flatMap((s) => s.items).some((i) => i.itemId === official), "shown only as a highlight the day before");
   assert.deepEqual(c.picks?.map((p) => p.itemId), [fresh], "an event the week's highlights showed is not shown again");
+});
+
+test("a refresh later in the day writes the day's issue again with what came out since, and the next issue does not repeat it", async () => {
+  const day = "2021-06-08";
+  const next = "2021-06-09";
+  const schedule = { first: EDITION_TIMES.daily, refresh: ["12:00", "18:00"] };
+  const morning = await report("早上的新闻", hoursBefore(day, 5), 90, true);
+  await fact([morning]);
+  await composeDaily(day);
+  const afternoon = await report("下午的新闻", new Date(beijingAt(day, "11:00")), 88, true);
+  await fact([afternoon]);
+  assert.equal(await refreshDueDaily(new Date(beijingAt(day, "11:59")), schedule), null, "before the first refresh time");
+  assert.equal(await refreshDueDaily(new Date(beijingAt(day, "12:05")), schedule), `daily:${day}@12:00`);
+  assert.ok(carried(await content(day)).includes(afternoon), "the refreshed issue carries the afternoon's news");
+  assert.ok(carried(await content(day)).includes(morning));
+  assert.equal(await refreshDueDaily(new Date(beijingAt(day, "12:35")), schedule), null, "the same refresh is not written twice");
+  const late = await report("隔天早上的新闻", hoursBefore(next, 2), 85, true);
+  await fact([late]);
+  await composeDaily(next);
+  assert.ok(!carried(await content(next)).includes(afternoon), "what the refreshed issue carried is not repeated next day");
+  assert.ok(carried(await content(next)).includes(late));
 });

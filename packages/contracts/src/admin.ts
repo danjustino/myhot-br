@@ -379,6 +379,8 @@ export interface AdminSettings {
   contact: { wechatQr: string | null; feishuQr: string | null };
   targets: AdminNotifyTarget[];
   budgets: AdminBudget[];
+  /** The daily's first edition time and the times it is written again later that day (HH:MM, Brasília). */
+  dailySchedule: { first: string; refresh: string[] };
 }
 
 // Models and evaluation

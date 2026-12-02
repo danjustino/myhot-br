@@ -36,6 +36,10 @@ test("a daily with nothing judged in its window is refused, not published as a q
   await assert.rejects(composeDaily(date), /nothing judged/);
   const [row] = await sql`SELECT 1 FROM reports WHERE kind = 'daily' AND key = ${date}`;
   assert.equal(row, undefined);
+  await composeDaily(date, "site parado", { quiet: true });
+  const quiet = await loadReport("daily", date);
+  assert.ok(quiet, "an operator can publish a window the site was off for as a quiet day");
+  assert.equal(quiet.sections.length, 0);
 });
 
 test("a weekly that froze no summaries shows the articles' public summaries", async () => {

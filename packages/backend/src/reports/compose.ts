@@ -16,6 +16,7 @@ import { chatJson } from "../providers/llm.ts";
 import { completeReceipt } from "../providers/receipts.ts";
 import { shutdownSignal } from "../jobs/queue.ts";
 import { emit } from "../modules.ts";
+import { dailySchedule, type DailySchedule } from "./schedule.ts";
 import { arrangeDaily, candidates, dailyEdition, dailyPicks, periodEntries, sectionOf, SECTION_ORDER, type Candidate, type EditionEntry } from "./edition.ts";
 
 export const REPORT_VERSION = promptVersion("report-period", "report-period-sections", "report-period-no-sections");
@@ -84,20 +85,23 @@ function windowPoint(at: Date): string {
 const DAILY_HIGHLIGHTS = 3;
 
 /**
- * Daily report for Beijing date D covers the 24 hours up to the site's edition time on D (EDITION_TIMES).
+ * Daily report for Beijing date D covers the 24 hours up to its first edition time on D (schedule.ts); a refresh
+ * later that day (`until`) writes it again with its window running on to that time.
  * Its most important entry leads, in its own words, and the next three are today's highlights; a thin issue
  * (a weekend's often carries a single entry) fills the rest with the window's best reports it left out
  * (`picks`, dailyPicks), which are neither entries nor counted in its metrics. A window the editors judged
  * with nothing new in it still has its issue: no entries, no highlights, and a lead that says so (REPORTS.quiet).
  */
-export async function composeDaily(date: string, reason?: string): Promise<{ key: string; entries: number }> {
+// `quiet`: an operator's call that an empty window was the site being off, not a stalled pipeline.
+export async function composeDaily(date: string, reason?: string, { quiet = false, until }: { quiet?: boolean; until?: Date } = {}): Promise<{ key: string; entries: number }> {
   const previous = await savedReport("daily", date);
   if (previous && reason === undefined) return { key: date, entries: previous.entries };
-  const end = beijingAt(date, EDITION_TIMES.daily);
-  const start = new Date(end.getTime() - 86400000);
+  const { first } = await dailySchedule();
+  const start = beijingAt(addDays(date, -1), first);
+  const end = until ?? beijingAt(date, first);
   const edition = await dailyEdition(date, start, end);
   // Nothing judged in the window is a failure upstream, not a quiet day: the run fails and is caught up later.
-  if (edition.entries.length === 0 && edition.stats.judgedReports === 0) throw new Error(`daily ${date}: nothing judged in its window`);
+  if (!quiet && edition.entries.length === 0 && edition.stats.judgedReports === 0) throw new Error(`daily ${date}: nothing judged in its window`);
   const issue = arrangeDaily(edition.entries);
   const [lead, ...rest] = issue.main;
   const highlights = rest.slice(0, DAILY_HIGHLIGHTS).map((e) => e.entry.itemId);
@@ -203,8 +207,9 @@ async function composePeriod(kind: "weekly" | "monthly", key: string, startDate:
   const previous = await savedReport(kind, key);
   if (previous && reason === undefined) return { key, entries: previous.entries };
   // The dailies' windows run from the edition time the day before the first to that time on the last.
-  const start = beijingAt(addDays(startDate, -1), EDITION_TIMES.daily);
-  const end = beijingAt(endDateInclusive, EDITION_TIMES.daily);
+  const { first } = await dailySchedule();
+  const start = beijingAt(addDays(startDate, -1), first);
+  const end = beijingAt(endDateInclusive, first);
   const { entries, issues, hasEntries } = await periodEntries(startDate, endDateInclusive);
   const top = entries.slice(0, PERIOD_EVENTS[kind]);
   if (!top.length) {
@@ -275,10 +280,25 @@ export async function composeMonthly(label: string, reason?: string) {
   return composePeriod("monthly", label, range.start, range.end, reason);
 }
 
+/**
+ * The due daily written again from the latest refresh time passed today, carrying what came out since its
+ * window last closed; nothing when it is not out yet or already runs to that time. Returns what it wrote.
+ */
+export async function refreshDueDaily(now: Date, { first, refresh }: DailySchedule): Promise<string | null> {
+  const today = dueDaily(now, first);
+  const at = refresh.map((t) => ({ t, end: beijingAt(today, t) })).filter((r) => r.end <= now).at(-1);
+  if (!at) return null;
+  const [issue] = await sql<{ window_end: Date }[]>`SELECT window_end FROM reports WHERE kind = 'daily' AND key = ${today}`;
+  if (!issue || issue.window_end >= at.end) return null;
+  // An issue already out stays out: a refresh with nothing new keeps the day's issue, quiet or not.
+  await composeDaily(today, `atualização das ${at.t}`, { quiet: true, until: at.end });
+  return `daily:${today}@${at.t}`;
+}
+
 /** The newest daily due by `now`: today's from its edition time (Beijing), yesterday's before. */
-export function dueDaily(now = new Date()): string {
+export function dueDaily(now = new Date(), first = EDITION_TIMES.daily): string {
   const today = beijingDate(now);
-  return beijingTime(now) >= EDITION_TIMES.daily ? today : addDays(today, -1);
+  return beijingTime(now) >= first ? today : addDays(today, -1);
 }
 
 /** The newest weekly due by `now`: the last complete ISO week from its edition time on Monday, the one before until then. */
@@ -310,11 +330,12 @@ const nextMonth = (label: string) => {
  * filled too. A kind with no issue yet only gets its latest due one. An issue that fails does not hold
  * up the others; at most `limit` issues are written per run, the next run continues.
  */
-export async function composeDueReports(now = new Date(), limit = 8): Promise<{ generated: string[]; failed: string[] }> {
+export async function composeDueReports(now = new Date(), limit = 8, schedule?: DailySchedule): Promise<{ generated: string[]; failed: string[] }> {
   const generated: string[] = [];
   const failed: string[] = [];
+  const { first, refresh } = schedule ?? await dailySchedule();
   const kinds: Array<{ kind: ReportKind; due: string; next: (k: string) => string; end: (k: string) => string; compose: (k: string) => Promise<unknown> }> = [
-    { kind: "daily", due: dueDaily(now), next: (k) => addDays(k, 1), end: (k) => k, compose: composeDaily },
+    { kind: "daily", due: dueDaily(now, first), next: (k) => addDays(k, 1), end: (k) => k, compose: (k) => composeDaily(k) },
     { kind: "weekly", due: dueWeekly(now), next: nextWeek, end: (k) => isoWeekRange(k)!.end, compose: composeWeekly },
     { kind: "monthly", due: dueMonthly(now), next: nextMonth, end: (k) => monthRange(k)!.end, compose: composeMonthly },
   ];
@@ -335,6 +356,17 @@ export async function composeDueReports(now = new Date(), limit = 8): Promise<{ 
         if (shutdownSignal.signal.aborted) break kinds;
         failed.push(`${k.kind}:${key}`);
         console.error(JSON.stringify({ level: "error", msg: "report failed", report: `${k.kind}:${key}`, error: logError(error) }));
+      }
+    }
+  }
+  if (!shutdownSignal.signal.aborted) {
+    try {
+      const refreshed = await refreshDueDaily(now, { first, refresh });
+      if (refreshed) generated.push(refreshed);
+    } catch (error) {
+      if (!shutdownSignal.signal.aborted) {
+        failed.push(`daily refresh`);
+        console.error(JSON.stringify({ level: "error", msg: "report refresh failed", error: logError(error) }));
       }
     }
   }
