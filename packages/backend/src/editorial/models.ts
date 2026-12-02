@@ -62,7 +62,7 @@ export async function stepsOnService(service: string, models?: ReadonlySet<strin
         return model && model.service === service && (!models || models.has(model.model));
       });
     })
-    .map(([, c]) => c.label.split("（")[0]!);
+    .map(([, c]) => c.label.split(" (")[0]!);
   return [...new Set(steps)];
 }
 
