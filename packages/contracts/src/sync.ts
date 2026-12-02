@@ -3,6 +3,18 @@
 // by entry and the later change wins, so a device that was offline cannot undo a newer change made elsewhere, and a
 // first sign-in drops nothing from either side.
 
+/** A reader's saved article, as kept in browser storage and carried in the account's stars. */
+export interface StarredItem {
+  id: string;
+  title: string;
+  summary: string | null;
+  sourceName: string;
+  savedAt: string;
+  publishedAt: string | null;
+  score: number | null;
+  aiSelected: boolean;
+}
+
 export interface Entry<T> {
   /** When this state was set, in ms. */
   t: number;
@@ -10,11 +22,21 @@ export interface Entry<T> {
 }
 export type Entries<T> = Record<string, Entry<T>>;
 
+/** Deterministic JSON with sorted object keys, invariant to property order and PostgreSQL jsonb key reordering. */
+export function stableJson(value: unknown): string {
+  return JSON.stringify(value, (_key, v) => {
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      return Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+    }
+    return v;
+  });
+}
+
 // A total order on entries, so both sides of a merge pick the same one whatever order they meet in.
 function wins<T>(e: Entry<T>, other: Entry<T>): boolean {
   if (e.t !== other.t) return e.t > other.t;
   if ((e.v === null) !== (other.v === null)) return e.v === null;
-  return JSON.stringify(e.v) > JSON.stringify(other.v);
+  return stableJson(e.v) > stableJson(other.v);
 }
 
 export function mergeEntries<T>(a: Entries<T>, b: Entries<T>): Entries<T> {

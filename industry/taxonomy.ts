@@ -76,6 +76,9 @@ export const TAG_SYNONYMS: Readonly<Record<string, string>> = {
   console: "Consoles", streaming: "TV/streaming", "carro elétrico": "Carros elétricos", "5g": "Internet/5G",
 };
 
+/** Nome da etiqueta mostrado no site; null esconde do leitor (o banco, a API e o painel mantêm a etiqueta original). Vazio: mostra como está. */
+export const TAG_DISPLAY: Readonly<Record<string, string | null>> = {};
+
 // ── Empresas ────────────────────────────────────────────────────────────────────────────
 
 /**

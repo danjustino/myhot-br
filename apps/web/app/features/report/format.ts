@@ -1,21 +1,29 @@
 // Names, dates and grouping for daily, weekly and monthly reports.
-import { REPORT_NAMES, type ReportNavigationEntry, type ReportKind } from "@aihot/contracts/site";
-import { beijingDate, beijingWeekday, isoWeekLabel, isoWeekRange, monthDay as engineMonthDay } from "@aihot/contracts/time";
-import { EDITION_WHEN, REPORTS, SITE } from "@aihot/site";
+import { REPORT_KINDS, REPORT_NAMES, REPORT_NAMES_EN, reportDateLabel, reportDateLabelEn, type ReportNavigationEntry, type ReportKind } from "@aihot/contracts/reports";
+import { beijingDate, isoWeekLabel, isoWeekRange, longDateEn, monthDay as engineMonthDay, monthDayEn } from "@aihot/contracts/time";
+import { EDITION_WHEN, REPORTS, SITE, subjectAfter } from "@aihot/site";
+import { ENGLISH } from "@aihot/contracts/english";
 import { RELEASE } from "@aihot/industry/taxonomy";
-import { monthDay, weekdayShort } from "../../lib/format.ts";
+import { RELEASE_UNIT_EN } from "@aihot/industry/english";
+import { monthDay, weekdayLong, weekdayShort } from "../../lib/format.ts";
+import { feedPath, L, pagePath, translator, type Locale, type Phrase } from "../../lib/i18n.ts";
 
-export const KINDS: ReportKind[] = ["daily", "weekly", "monthly"];
+export const KINDS: readonly ReportKind[] = REPORT_KINDS;
 export const KIND_PATH: Record<ReportKind, string> = { daily: "/daily", weekly: "/weekly", monthly: "/monthly" };
 
+/** The kind of report a page's address is for, the English edition's (/en/weekly) as well. */
 export function kindFromPath(pathname: string): ReportKind {
-  if (pathname.startsWith("/weekly")) return "weekly";
-  if (pathname.startsWith("/monthly")) return "monthly";
+  const path = pagePath(pathname);
+  if (path.startsWith("/weekly")) return "weekly";
+  if (path.startsWith("/monthly")) return "monthly";
   return "daily";
 }
 
+/** What a kind of report is called: "日报" / "Daily". */
+export const kindName = (kind: ReportKind, locale: Locale): string => (locale === "en" ? REPORT_NAMES_EN : REPORT_NAMES)[kind];
+
 /** The kind's RSS feed, announced in the page head so a reader given the page finds it. */
-export const feedLink = (kind: ReportKind) => ({ tagName: "link", rel: "alternate", type: "application/rss+xml", title: `${SITE.name} ${REPORT_NAMES[kind]}`, href: `/feed/${kind}.xml` }) as const;
+export const feedLink = (kind: ReportKind, locale: Locale) => ({ tagName: "link", rel: "alternate", type: "application/rss+xml", title: `${SITE.name} ${kindName(kind, locale)}`, href: feedPath(`/feed/${kind}.xml`, locale) }) as const;
 
 export function reportPath(kind: ReportKind, key: string): string {
   return `${KIND_PATH[kind]}/${key}`;
@@ -23,145 +31,167 @@ export function reportPath(kind: ReportKind, key: string): string {
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
-const { measure, noun } = REPORTS.entry;
-/** "notícias principais": what an issue counts its entries in, in the site's words (REPORTS.entry). */
-export const ENTRIES_UNIT = `${measure}${noun}`;
+/** "November" of a month or a day (YYYY-MM…), in the English edition's month names (contracts/time.ts). */
+const monthEn = (key: string) => longDateEn(key.slice(0, 7)).split(" ")[0]!;
 
-/** "As 4 notícias principais do dia" / "As 12 notícias principais da semana" (the subject and REPORTS.entry from site/site.ts). */
-export function headline(kind: ReportKind, key: string, count: number): string {
-  if (kind === "daily") return `As ${count} ${noun} do dia`;
-  if (kind === "weekly") return `As ${count} ${noun} da semana`;
-  return `As ${count} ${noun} de ${CN[Number(key.slice(5, 7))]}`;
+/** "1 issue", "24 issues". */
+const issuesEn = (n: number) => `${n} ${n === 1 ? "issue" : "issues"}`;
+
+/** A figure's unit for a count, in both languages: the English one or many where the site gives both. */
+type Unit = (count: number) => Phrase;
+const counted = (zhUnit: string, en: { one: string; many: string } | undefined): Unit => (n) => L(zhUnit, en ? (n === 1 ? en.one : en.many) : zhUnit);
+
+const { measure, noun } = REPORTS.entry;
+/** "件大事" / "top stories": what an issue counts its entries in, in the site's words (REPORTS.entry, ENGLISH.reports.entry). */
+const ENTRY = counted(`${measure}${noun}`, ENGLISH?.reports.entry);
+export const entriesUnit = (count: number, locale: Locale): string => translator(locale)(ENTRY(count));
+
+/**
+ * "这一天的 4 件 AI 大事" / "The day's 4 top stories", "本周的 12 件 AI 大事" / "The week's 12 top stories",
+ * "8 月的 20 件 AI 大事" / "August's 20 top stories" (the subject and REPORTS.entry from site/site.ts).
+ */
+export function headline(kind: ReportKind, key: string, count: number, locale: Locale): string {
+  const t = translator(locale);
+  const stories = count === 1 ? entriesUnit(count, locale) : `${count} ${entriesUnit(count, locale)}`;
+  if (kind === "daily") return t(subjectAfter(`As ${count} ${noun} do dia`, noun), `The day's ${stories}`);
+  if (kind === "weekly") return t(subjectAfter(`As ${count} ${noun} da semana`, noun), `The week's ${stories}`);
+  return t(subjectAfter(`As ${count} ${noun} de ${CN[Number(key.slice(5, 7))]}`, noun), `${monthEn(key)}'s ${stories}`);
 }
 
-/** "09.16" for a story inside a week or month. */
-export function shortDay(iso: string): string {
-  return beijingDate(iso).slice(5).replace("-", ".");
+/** "09.16" / "Sep 16" for a story inside a week or month. */
+export function shortDay(iso: string, locale: Locale): string {
+  return locale === "en" ? monthDayEn(beijingDate(iso)) : beijingDate(iso).slice(5).replace("-", ".");
 }
 
 export interface ArchiveGroup {
   id: string;
   label: string;
-  entries: Array<ReportNavigationEntry & { short: string }>;
+  entries: ReportNavigationEntry[];
 }
 
 /**
- * The archive column: days grouped by month, weeks by the month their Monday falls in ("2ª semana"),
+ * The archive column: days grouped by month, weeks by the month their Monday falls in ("第2周" / "Week 2"),
  * months by year. Newest first, as the index comes.
  */
-export function archiveGroups(kind: ReportKind, index: ReportNavigationEntry[]): ArchiveGroup[] {
+export function archiveGroups(kind: ReportKind, index: ReportNavigationEntry[], locale: Locale): ArchiveGroup[] {
+  const t = translator(locale);
   const groups: ArchiveGroup[] = [];
-  const push = (id: string, label: string, e: ReportNavigationEntry & { short: string }) => {
-    const g = groups[groups.length - 1];
-    if (g && g.id === id) g.entries.push(e);
-    else groups.push({ id, label, entries: [e] });
-  };
-  if (kind === "weekly") {
-    const byMonth = new Map<string, string[]>();
-    for (const e of index) {
-      const m = isoWeekRange(e.key)!.start.slice(0, 7);
-      byMonth.set(m, [...(byMonth.get(m) ?? []), e.key]);
+  for (const entry of index) {
+    const id = kind === "weekly" ? isoWeekRange(entry.key)!.start.slice(0, 7) : entry.key.slice(0, kind === "daily" ? 7 : 4);
+    const previous = groups.at(-1);
+    if (previous?.id === id) previous.entries.push(entry);
+    else {
+      const label = kind === "monthly" ? id : t(`${CN[Number(id.slice(5))]} de ${id.slice(0, 4)}`, longDateEn(id));
+      groups.push({ id, label, entries: [entry] });
     }
-    for (const e of index) {
-      const m = isoWeekRange(e.key)!.start.slice(0, 7);
-      const weeks = [...byMonth.get(m)!].sort();
-      push(m, `${CN[Number(m.slice(5))]} de ${m.slice(0, 4)}`, { ...e, short: `${weeks.indexOf(e.key) + 1}ª semana` });
-    }
-    return groups;
-  }
-  for (const e of index) {
-    if (kind === "daily") push(e.key.slice(0, 7), `${CN[Number(e.key.slice(5, 7))]} de ${e.key.slice(0, 4)}`, { ...e, short: `dia ${Number(e.key.slice(8, 10))}` });
-    else push(e.key.slice(0, 4), e.key.slice(0, 4), { ...e, short: CN[Number(e.key.slice(5, 7))]! });
   }
   return groups;
 }
 
 /** An issue's mark in the archive column: a large number over a small word (a month's number stands alone). */
-export function archiveMark(kind: ReportKind, key: string): { big: string; small: string | null } {
-  if (kind === "daily") return { big: key.slice(8, 10), small: weekdayShort(key) };
+export function archiveMark(kind: ReportKind, key: string, locale: Locale): { big: string; small: string | null } {
+  const t = translator(locale);
+  if (kind === "daily") return { big: key.slice(8, 10), small: weekdayShort(key, locale) };
   if (kind === "weekly") {
     const { start } = isoWeekRange(key)!;
-    return { big: key.slice(6), small: `desde ${Number(start.slice(8, 10))}/${Number(start.slice(5, 7))}` };
+    return { big: key.slice(6), small: t(`desde ${Number(start.slice(8, 10))}/${Number(start.slice(5, 7))}`, monthDayEn(start)) };
   }
   return { big: key.slice(5, 7), small: null };
 }
 
-/** Short chip label for the phone switcher: "Hoje", "26 set", "2ª semana de set", "ago". */
-export function chipLabel(kind: ReportKind, key: string, index: ReportNavigationEntry[], today: string): string {
-  if (kind === "daily") return key === today ? "Hoje" : engineMonthDay(key, today);
-  if (kind === "monthly") return CN[Number(key.slice(5, 7))]!;
-  const group = archiveGroups("weekly", index).find((g) => g.entries.some((e) => e.key === key));
-  const entry = group?.entries.find((e) => e.key === key);
-  return group && entry ? `${entry.short} de ${CN[Number(group.id.slice(5))]}` : key;
-}
-
-/**
- * "Edição N": the issue's place in its series as the server counts it over every issue. The navigation
- * index holds only the newest issues, so its length cannot tell.
- */
-export function issueNumber(index: ReportNavigationEntry[], key: string): number | null {
-  return index.find((e) => e.key === key)?.issueNumber ?? null;
+/** The phone's three newest issues, with their labels from the same newest-first archive as the sidebar. */
+export function recentIssues(kind: ReportKind, groups: ArchiveGroup[], today: string, locale: Locale): Array<{ key: string; label: string }> {
+  const t = translator(locale);
+  const recent = [];
+  for (const group of groups) {
+    for (const issue of group.entries) {
+      const { key } = issue;
+      let label: string;
+      if (kind === "daily") label = key === today ? t("Hoje", "Today") : t(engineMonthDay(key, today), monthDayEn(key, today));
+      // A week by its dates, as the previous / next links and the past issues name it: few readers know the week's number.
+      else if (kind === "weekly") label = t(reportDateLabel("weekly", key), reportDateLabelEn("weekly", key));
+      else label = t(CN[Number(key.slice(5, 7))]!, monthEn(key));
+      recent.push({ key, label });
+      if (recent.length === 3) return recent;
+    }
+  }
+  return recent;
 }
 
 /** The masthead's date block: a large figure and two small lines beside it. */
-export function dateMark(kind: ReportKind, key: string): { figure: string; top: string; bottom: string } {
-  if (kind === "daily") return { figure: key.slice(8, 10), top: `${CN[Number(key.slice(5, 7))]} de ${key.slice(0, 4)}`, bottom: beijingWeekday(key) };
+export function dateMark(kind: ReportKind, key: string, locale: Locale): { figure: string; top: string; bottom: string } {
+  const t = translator(locale);
+  if (kind === "daily") return { figure: key.slice(8, 10), top: t(`${CN[Number(key.slice(5, 7))]} de ${key.slice(0, 4)}`, longDateEn(key.slice(0, 7))), bottom: weekdayLong(key, locale) };
   if (kind === "weekly") {
     const { start, end } = isoWeekRange(key)!;
-    return { figure: key.slice(6), top: `${key.slice(0, 4)} · semana ${Number(key.slice(6))}`, bottom: `${start.slice(8)}/${start.slice(5, 7)} — ${end.slice(8)}/${end.slice(5, 7)}` };
+    return { figure: key.slice(6), top: t(`${key.slice(0, 4)} · semana ${Number(key.slice(6))}`, `Week ${Number(key.slice(6))}, ${key.slice(0, 4)}`), bottom: t(`${start.slice(5).replace("-", ".")} — ${end.slice(5).replace("-", ".")}`, reportDateLabelEn("weekly", key)) };
   }
-  return { figure: key.slice(5, 7), top: key.slice(0, 4), bottom: CN[Number(key.slice(5, 7))]! };
+  return { figure: key.slice(5, 7), top: key.slice(0, 4), bottom: t(CN[Number(key.slice(5, 7))]!, monthEn(key)) };
 }
 
-/** When each kind comes out, for the masthead (the times are the site's, EDITION_WHEN). */
-export const EDITION: Record<ReportKind, string> = { daily: `Publicado ${EDITION_WHEN.daily}`, weekly: "Publicado toda segunda-feira", monthly: "Publicado todo dia 1º" };
+/** When each kind comes out, for the masthead (the daily's time is the site's, EDITION_WHEN / ENGLISH.editionWhen). */
+export const EDITION: Record<ReportKind, Phrase> = {
+  daily: L(`Publicado ${EDITION_WHEN.daily}`, `Published ${ENGLISH?.editionWhen.daily ?? EDITION_WHEN.daily}`),
+  weekly: L("Publicado toda segunda-feira", "Published every Monday"),
+  monthly: L("Publicado todo dia 1º", "Published on the 1st of each month"),
+};
 
 /**
- * The masthead's figures, in the order a reader wants them, in the site's words (REPORTS). Releases of the
- * pack's headline launch kind (RELEASE, "novos modelos" for AI) count only where the pack has one; zero is left out.
+ * The masthead's figures, in the order a reader wants them, in the site's words (REPORTS, ENGLISH.reports). Releases
+ * of the pack's headline launch kind (RELEASE, "个新模型" for AI) count only where the pack has one; zero is left out.
  */
 const UNITS = REPORTS.metricUnits;
-const METRICS: Array<[key: string, unit: string]> = [
-  ["totalEvents", ENTRIES_UNIT],
-  ["totalStories", ENTRIES_UNIT],
-  ["sourcesCount", UNITS.sourcesCount],
-  ["firstPartyEvents", UNITS.firstPartyEvents],
-  ...(RELEASE ? [["modelsReleased", RELEASE.unit] as [string, string]] : []),
-  ["selectedCount", UNITS.selectedCount],
-  ["reportsCovered", UNITS.reportsCovered],
+const UNITS_EN = ENGLISH?.reports.metricUnits;
+const METRICS: Array<[key: string, unit: Unit]> = [
+  ["totalEvents", ENTRY],
+  ["totalStories", ENTRY],
+  ["sourcesCount", counted(UNITS.sourcesCount, UNITS_EN?.sourcesCount)],
+  ["firstPartyEvents", counted(UNITS.firstPartyEvents, UNITS_EN?.firstPartyEvents)],
+  ...(RELEASE ? [["modelsReleased", counted(RELEASE.unit, RELEASE_UNIT_EN)] as [string, Unit]] : []),
+  ["selectedCount", counted(UNITS.selectedCount, UNITS_EN?.selectedCount)],
+  ["reportsCovered", counted(UNITS.reportsCovered, UNITS_EN?.reportsCovered)],
 ];
-export function metricItems(metrics: Record<string, number>): Array<{ value: number; unit: string }> {
-  return METRICS.filter(([k]) => typeof metrics[k] === "number" && (k !== "modelsReleased" || metrics[k]! > 0)).map(([k, unit]) => ({ value: metrics[k]!, unit }));
+export function metricItems(metrics: Record<string, number>, locale: Locale): Array<{ value: number; unit: string }> {
+  const t = translator(locale);
+  return METRICS.filter(([k]) => typeof metrics[k] === "number" && (k !== "modelsReleased" || metrics[k]! > 0)).map(([k, unit]) => ({ value: metrics[k]!, unit: t(unit(metrics[k]!)) }));
 }
 
-/** "Dia anterior · 25 set", "Edição anterior · semana 37", "Próxima edição · julho". A day of another year than `now` carries its year. */
-export function neighbourLabel(kind: ReportKind, key: string, direction: "prev" | "next", now: number = Date.now()): string {
-  if (kind === "daily") return `${direction === "prev" ? "Dia anterior" : "Dia seguinte"} · ${monthDay(key, now)}`;
-  const which = direction === "prev" ? "Edição anterior" : "Próxima edição";
-  return kind === "weekly" ? `${which} · semana ${Number(key.slice(6))}` : `${which} · ${CN[Number(key.slice(5, 7))]}`;
+/**
+ * "前一日 · 9月25日" / "Previous · Sep 25", "上一期 · 9月8日—14日" / "Previous · Sep 8–14", "下一期 · 7 月" / "Next · July".
+ * A day of another year than `now` (Beijing) carries its year.
+ */
+export function neighbourLabel(kind: ReportKind, key: string, direction: "prev" | "next", now: number = Date.now(), locale: Locale = "zh"): string {
+  const t = translator(locale);
+  if (kind === "daily") return t(`${direction === "prev" ? "Dia anterior" : "Dia seguinte"} · ${monthDay(key, now)}`, `${direction === "prev" ? "Previous" : "Next"} · ${monthDay(key, now, "en")}`);
+  const which = direction === "prev" ? t("Edição anterior", "Previous") : t("Próxima edição", "Next");
+  return kind === "weekly" ? t(`${which} · ${reportDateLabel("weekly", key)}`, `${which} · ${reportDateLabelEn("weekly", key)}`) : t(`${which} · ${CN[Number(key.slice(5, 7))]}`, `${which} · ${monthEn(key)}`);
 }
 
+/** Month names (1–12), for the default edition. */
 const CN = ["", "janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
-/** A month (1–12) by its name. */
-function cnNumber(n: number): string {
-  if (n <= 10) return CN[n]!;
-  if (n <= 12) return CN[n]!;
-  return String(n);
-}
 
-/** The line above the nameplate: date and weekday, ISO week and its days, or the month. */
-export function dateLine(kind: ReportKind, key: string): string {
-  const m = dateMark(kind, key);
-  if (kind === "daily") return `${Number(key.slice(8, 10))} de ${m.top} · ${m.bottom}`;
-  return kind === "weekly" ? `${m.top} · ${m.bottom}` : `${m.top} ${m.bottom}`;
+/**
+ * The line above the nameplate: "2026 年 9 月 26 日 · 星期六" / "Saturday, September 26, 2026",
+ * "2026 年第 38 周 · 09.14 — 09.20" / "Week 38, 2026 · Sep 14–20", "2026 年 8 月" / "August 2026".
+ */
+export function dateLine(kind: ReportKind, key: string, locale: Locale = "zh"): string {
+  const t = translator(locale);
+  const m = dateMark(kind, key, locale);
+  if (kind === "daily") return t(`${Number(key.slice(8, 10))} de ${m.top} · ${m.bottom}`, `${m.bottom}, ${longDateEn(key)}`);
+  return kind === "weekly" ? `${m.top} · ${m.bottom}` : t(`${m.top} ${m.bottom}`, `${m.bottom} ${m.top}`);
 }
 
 /** What each kind is, under its nameplate. */
-export const MOTTO: Record<ReportKind, string> = { daily: `${REPORTS.motto} · o principal do dia`, weekly: `${REPORTS.motto} · resumo da semana`, monthly: `${REPORTS.motto} · balanço do mês` };
+const MOTTO_EN = ENGLISH?.reports.motto ?? REPORTS.motto;
+export const MOTTO: Record<ReportKind, Phrase> = {
+  daily: L(`${REPORTS.motto} · o principal do dia`, `${MOTTO_EN} · Daily briefing`),
+  weekly: L(`${REPORTS.motto} · resumo da semana`, `${MOTTO_EN} · Weekly roundup`),
+  monthly: L(`${REPORTS.motto} · balanço do mês`, `${MOTTO_EN} · Monthly review`),
+};
 
 export interface PeriodCell {
   key: string | null;
-  /** Hover text: "26 set · edição 158". */
+  /** Hover text: "9月26日 · 第 158 期" / "Sep 26 · Issue 158". */
   label: string;
   state: "current" | "issue" | "none" | "pad";
 }
@@ -172,11 +202,12 @@ export interface PeriodCell {
  * an issue that exists, or none. This issue's own number (`current`) labels it, also when it is older
  * than the navigation.
  */
-export function periodGrid(kind: ReportKind, key: string, index: ReportNavigationEntry[], current: number): { title: string; note: string; columns: number; heads: string[] | null; cells: PeriodCell[] } {
-  const exists = new Set(index.map((e) => e.key));
+export function periodGrid(kind: ReportKind, key: string, index: ReportNavigationEntry[], current: number, locale: Locale = "zh"): { title: string; note: string; columns: number; heads: string[] | null; cells: PeriodCell[] } {
+  const t = translator(locale);
+  const numbers = new Map(index.map((e) => [e.key, e.issueNumber]));
   const cell = (k: string, name: string): PeriodCell => {
-    const n = k === key ? current : issueNumber(index, k);
-    return { key: k, label: n ? `${name} · edição ${n}` : `${name} · sem edição`, state: k === key ? "current" : exists.has(k) ? "issue" : "none" };
+    const n = k === key ? current : numbers.get(k);
+    return { key: k, label: n ? t(`${name} · edição ${n}`, `${name} · Issue ${n}`) : t(`${name} · sem edição`, `${name} · No issue`), state: k === key ? "current" : n !== undefined ? "issue" : "none" };
   };
   const count = (cells: PeriodCell[]) => cells.filter((c) => c.state === "issue" || c.state === "current").length;
   const year = key.slice(0, 4);
@@ -188,10 +219,10 @@ export function periodGrid(kind: ReportKind, key: string, index: ReportNavigatio
       ...Array.from({ length: lead }, (): PeriodCell => ({ key: null, label: "", state: "pad" })),
       ...Array.from({ length: days }, (_, i) => {
         const day = `${key.slice(0, 7)}-${pad(i + 1)}`;
-        return cell(day, monthDay(day));
+        return cell(day, monthDay(day, undefined, locale));
       }),
     ];
-    return { title: cnNumber(m), note: `${count(cells)} edições no mês`, columns: 7, heads: ["S", "T", "Q", "Q", "S", "S", "D"], cells };
+    return { title: t(CN[m]!, monthEn(key).slice(0, 3)), note: t(`${count(cells)} edições no mês`, issuesEn(count(cells))), columns: 7, heads: t(["S", "T", "Q", "Q", "S", "S", "D"], ["M", "T", "W", "T", "F", "S", "S"]), cells };
   }
   if (kind === "weekly") {
     // 28 December always falls in its year's last ISO week.
@@ -199,10 +230,10 @@ export function periodGrid(kind: ReportKind, key: string, index: ReportNavigatio
     const cells = Array.from({ length: weeks }, (_, i) => {
       const k = `${year}-W${pad(i + 1)}`;
       const { start, end } = isoWeekRange(k)!;
-      return cell(k, `Semana ${i + 1} (${start.slice(8)}/${start.slice(5, 7)}–${end.slice(8)}/${end.slice(5, 7)})`);
+      return cell(k, t(`Semana ${i + 1} (${start.slice(8)}/${start.slice(5, 7)}–${end.slice(8)}/${end.slice(5, 7)})`, `Week ${i + 1} (${reportDateLabelEn("weekly", k)})`));
     });
-    return { title: year, note: `${count(cells)} edições no ano`, columns: 13, heads: null, cells };
+    return { title: year, note: t(`${count(cells)} edições no ano`, issuesEn(count(cells))), columns: 13, heads: null, cells };
   }
-  const cells = Array.from({ length: 12 }, (_, i) => cell(`${year}-${pad(i + 1)}`, CN[i + 1]!));
-  return { title: year, note: `${count(cells)} edições no ano`, columns: 6, heads: null, cells };
+  const cells = Array.from({ length: 12 }, (_, i) => cell(`${year}-${pad(i + 1)}`, t(CN[i + 1]!, monthEn(`${year}-${pad(i + 1)}`))));
+  return { title: year, note: t(`${count(cells)} edições no ano`, issuesEn(count(cells))), columns: 6, heads: null, cells };
 }

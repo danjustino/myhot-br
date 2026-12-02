@@ -1,6 +1,5 @@
 import { SITE } from "@aihot/site";
 import { useRef } from "react";
-import { Link } from "react-router";
 import type { Route } from "./+types/selectbench";
 import type { AdminSelectBenchRuns } from "@aihot/contracts/admin";
 import { adminGet } from "../../lib/admin.server";
@@ -8,6 +7,7 @@ import { useAdminAction } from "../../features/admin/action";
 import { bj, num, pct } from "../../features/admin/format";
 import { AdminPage, Badge, Button, Card, Empty } from "../../features/admin/ui";
 import { toast } from "../../features/admin/toast";
+import { Link } from "../../lib/link";
 
 
 export async function loader({ request }: Route.LoaderArgs) {
@@ -58,10 +58,10 @@ export default function SelectBench({ loaderData }: Route.ComponentProps) {
                 pad={false}
               >
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[900px] text-[13px]">
+                  <table className="w-full min-w-[900px] text-ui-label">
                     <thead>
-                      <tr className="border-b border-line text-left text-[12px] text-ink-3">
-                        {["Modelo", "Acurácia (saídas válidas)", "Cobertura", "Acurácia completa", "Precisão", "Recall", "F1", "Taxa de entrada", "Entradas no gabarito", "Falhas", "Tempo médio", "Tokens entrada/saída"].map((h) => <th key={h} className="px-3 py-2 font-medium">{h}</th>)}
+                      <tr className="border-b border-line text-left text-ui-caption text-ink-3">
+                        {["IA", "Acurácia (saídas válidas)", "Cobertura", "Acurácia completa", "Precisão", "Recall", "F1", "Taxa de entrada", "Entradas no gabarito", "Falhas", "Tempo médio", "Tokens entrada/saída"].map((h) => <th key={h} className="px-3 py-2 font-medium">{h}</th>)}
                       </tr>
                     </thead>
                     <tbody>
@@ -87,7 +87,7 @@ export default function SelectBench({ loaderData }: Route.ComponentProps) {
                     </tbody>
                   </table>
                 </div>
-                <div className="flex items-center justify-between border-t border-line px-4 py-2 text-[12.5px] text-ink-3">
+                <div className="flex items-center justify-between border-t border-line px-4 py-2 text-ui-caption-lg text-ink-3">
                   <span>{r.cases ? `${num(r.cases)} resultados por item` : "Só o resumo"}</span>
                   {r.cases > 0 && <Link className="text-accent" to={`/admin/selectbench/${r.id}`}>Ver item a item</Link>}
                 </div>

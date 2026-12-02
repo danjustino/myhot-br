@@ -9,15 +9,16 @@ import { PLAIN_TERMS, RELEASE } from "@aihot/industry/taxonomy";
 import { promptText, promptVersion } from "../editorial/prompts.ts";
 import { modelFor } from "../editorial/models.ts";
 import { ENTITIES, entityNames, isRelease } from "../editorial/vocabulary.ts";
+import type { ReportKind } from "@aihot/contracts/reports";
 import { addDays, beijingAt, beijingDate, beijingTime, isoWeekLabel, isoWeekRange, monthRange } from "@aihot/contracts/time";
 import { sql } from "../db.ts";
 import { logError } from "../lib/log-error.ts";
 import { chatJson } from "../providers/llm.ts";
 import { completeReceipt } from "../providers/receipts.ts";
-import { shutdownSignal } from "../jobs/queue.ts";
+import { shutdownSignal } from "../lib/shutdown.ts";
 import { emit } from "../modules.ts";
 import { dailySchedule, type DailySchedule } from "./schedule.ts";
-import { arrangeDaily, candidates, dailyEdition, dailyPicks, periodEntries, sectionOf, SECTION_ORDER, type Candidate, type EditionEntry } from "./edition.ts";
+import { arrangeDaily, candidates, dailyEdition, dailyPicks, periodEntries, sectionKeyOf, SECTIONS, type Candidate, type EditionEntry } from "./edition.ts";
 
 export const REPORT_VERSION = promptVersion("report-period", "report-period-sections", "report-period-no-sections");
 
@@ -36,8 +37,6 @@ export function dailyMetrics(main: EditionEntry[]) {
   };
 }
 
-type ReportKind = "daily" | "weekly" | "monthly";
-
 /** How many events an issue already published carries; nothing when it does not exist yet. */
 async function savedReport(kind: ReportKind, key: string) {
   const [row] = await sql<{ entries: number }[]>`
@@ -53,8 +52,14 @@ async function savedReport(kind: ReportKind, key: string) {
  */
 async function saveReport(kind: ReportKind, key: string, start: Date, end: Date, content: Record<string, unknown>, reason: string | undefined, receiptIds: number[]): Promise<boolean> {
   return sql.begin(async (tx) => {
-    const insert = async () => (await tx`INSERT INTO reports (kind, key, window_start, window_end, content, generated_at)
-      VALUES (${kind}, ${key}, ${start}, ${end}, ${tx.json(content as never)}, now()) ON CONFLICT (kind, key) DO NOTHING`).count > 0;
+    // Serialize issue_number allocation per report kind so concurrent compositions never collide.
+    const insert = async () => {
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${`report_issue_number:${kind}`}))`;
+      const [next] = await tx<{ n: number }[]>`
+        SELECT (greatest(coalesce(max(issue_number), 0), count(*)::int) + 1)::int AS n FROM reports WHERE kind = ${kind}`;
+      return (await tx`INSERT INTO reports (kind, key, issue_number, window_start, window_end, content, generated_at)
+        VALUES (${kind}, ${key}, ${next!.n}, ${start}, ${end}, ${tx.json(content as never)}, now()) ON CONFLICT (kind, key) DO NOTHING`).count > 0;
+    };
     let written: boolean;
     if (reason === undefined) written = await insert();
     else {
@@ -75,13 +80,13 @@ async function saveReport(kind: ReportKind, key: string, start: Date, end: Date,
   });
 }
 
-/** "4 out 08:00": one end of a quiet issue's window, as its lead paragraph names it. */
+/** "10 月 4 日 08:00": one end of a quiet issue's window, as its lead paragraph names it. */
 function windowPoint(at: Date): string {
   const day = beijingDate(at);
   return `${Number(day.slice(8, 10))}/${day.slice(5, 7)} ${beijingTime(at)}`;
 }
 
-/** The highlights a daily's front page lists after its lead (Destaques do dia). */
+/** The highlights a daily's front page lists after its lead (今日看点). */
 const DAILY_HIGHLIGHTS = 3;
 
 /**
@@ -92,7 +97,6 @@ const DAILY_HIGHLIGHTS = 3;
  * (`picks`, dailyPicks), which are neither entries nor counted in its metrics. A window the editors judged
  * with nothing new in it still has its issue: no entries, no highlights, and a lead that says so (REPORTS.quiet).
  */
-// `quiet`: an operator's call that an empty window was the site being off, not a stalled pipeline.
 export async function composeDaily(date: string, reason?: string, { quiet = false, until }: { quiet?: boolean; until?: Date } = {}): Promise<{ key: string; entries: number }> {
   const previous = await savedReport("daily", date);
   if (previous && reason === undefined) return { key: date, entries: previous.entries };
@@ -114,8 +118,8 @@ export async function composeDaily(date: string, reason?: string, { quiet = fals
     leadItemId: lead?.entry.itemId ?? null,
     highlights: [...highlights, ...picks.map((p) => p.itemId)],
     ...(picks.length ? { picks } : {}),
-    sections: SECTION_ORDER
-      .map((label) => ({ label, items: issue.main.filter((e) => sectionOf(e.category) === label).map((e) => e.entry) }))
+    sections: SECTIONS
+      .map((s) => ({ key: s.key, label: s.label, items: issue.main.filter((e) => sectionKeyOf(e.category) === s.key).map((e) => e.entry) }))
       .filter((s) => s.items.length > 0),
     flashes: issue.flashes.map((e) => e.entry),
     metrics: dailyMetrics(issue.main),
@@ -136,8 +140,8 @@ const OVERVIEW_CHARS = { weekly: 580, monthly: 820 } as const; // Portuguese: ~2
 const INTRO_CHARS = 220;
 /** The brief's values for each kind: its name, its span and how long its overview should be. */
 const BRIEF = {
-  weekly: { kindName: "semanal", span: "semana", sentences: "três frases", chars: "400" },
-  monthly: { kindName: "mensal", span: "mês", sentences: "três a quatro frases", chars: "600" },
+  weekly: { kindName: "Resumo semanal", span: "semana", sentences: "três frases", chars: "400" },
+  monthly: { kindName: "Resumo mensal", span: "mês", sentences: "três a quatro frases", chars: "600" },
 } as const;
 
 export const PeriodSchema = z.object({
@@ -151,12 +155,12 @@ export const PeriodSchema = z.object({
  * what the issue carries.
  */
 export function periodPrompt(kind: "weekly" | "monthly", startDate: string, endDateInclusive: string, groups: Array<{ label: string; items: Candidate[] }>) {
-  const list = groups.map((g) => [`[${g.label}]`, ...g.items.map((e) => `- ${e.title} | ${e.summary.slice(0, 300)}`)].join("\n")).join("\n");
+  const list = groups.map((g) => [`[${g.label}]`, ...g.items.map((e) => `- ${e.title} | ${e.summary.slice(0, 140)}`)].join("\n")).join("\n");
   const introduced = groups.filter((g) => g.items.length >= INTRO_EVENTS).map((g) => g.label);
   return {
     system: promptText("report-period", {
       ...BRIEF[kind],
-      sections: introduced.length ? promptText("report-period-sections", { columns: introduced.map((l) => `"${l}"`).join(", ") }) : promptText("report-period-no-sections"),
+      sections: introduced.length ? promptText("report-period-sections", { columns: introduced.map((l) => `“${l}”`).join("") }) : promptText("report-period-no-sections"),
       sectionsExample: introduced.length ? `{"${introduced[0]}": "..."}` : "{}",
     }),
     user: `Período: ${startDate} a ${endDateInclusive}\n${list}`,
@@ -187,7 +191,6 @@ export function grounded(text: string, corpus: string): boolean {
 /** The leading whole sentences of a text that fit in `max` characters; null when not even the first does. */
 export function fitted(text: string, max: number): string | null {
   let out = "";
-  // A sentence ends at ! ? or a period before a space or the end, so "R$ 7.999" and "iOS 18.1" stay whole.
   for (const sentence of text.trim().match(/.+?(?:[。！？!?]+|\.(?=[\s”’")]|$))[”’")]*(?:\s+|$)|.+$/gsu) ?? []) {
     if ([...out + sentence].length > max) break;
     out += sentence;
@@ -223,8 +226,8 @@ async function composePeriod(kind: "weekly" | "monthly", key: string, startDate:
     throw new Error(`${kind} ${key}: no daily entries in the period`);
   }
   const selected = await candidates(start, end);
-  const groups = SECTION_ORDER
-    .map((label) => ({ label, items: top.filter((e) => sectionOf(e.category) === label) }))
+  const groups = SECTIONS
+    .map((s) => ({ key: s.key, label: s.label, items: top.filter((e) => sectionKeyOf(e.category) === s.key) }))
     .filter((g) => g.items.length > 0);
   const corpus = [`${startDate} ${endDateInclusive}`, ...top.map((e) => `${e.title} ${e.summary}`)].join("\n");
   const model = await modelFor("report");
@@ -259,7 +262,7 @@ async function composePeriod(kind: "weekly" | "monthly", key: string, startDate:
     leadItemId: lead.itemId,
     highlights: top.slice(1, 4).map((e) => e.itemId),
     overview,
-    themes: groups.map((g) => ({ heading: g.label, summary: intro(g), storyRefs: g.items.map(({ category: _c, factKey: _f, ...e }) => e) })),
+    themes: groups.map((g) => ({ key: g.key, heading: g.label, summary: intro(g), storyRefs: g.items.map(({ category: _c, factKey: _f, ...e }) => e) })),
     storyOrder: top.map((e) => e.itemId),
     metrics: { totalStories: top.length, selectedCount: selected.length, reportsCovered: issues },
     generator: { version: REPORT_VERSION, model, written: overview !== null },
@@ -280,6 +283,7 @@ export async function composeMonthly(label: string, reason?: string) {
   return composePeriod("monthly", label, range.start, range.end, reason);
 }
 
+/** The newest daily due by `now`: today's from its edition time (Beijing), yesterday's before. */
 /**
  * The due daily written again from the latest refresh time passed today, carrying what came out since its
  * window last closed; nothing when it is not out yet or already runs to that time. Returns what it wrote.
@@ -295,7 +299,6 @@ export async function refreshDueDaily(now: Date, { first, refresh }: DailySchedu
   return `daily:${today}@${at.t}`;
 }
 
-/** The newest daily due by `now`: today's from its edition time (Beijing), yesterday's before. */
 export function dueDaily(now = new Date(), first = EDITION_TIMES.daily): string {
   const today = beijingDate(now);
   return beijingTime(now) >= first ? today : addDays(today, -1);

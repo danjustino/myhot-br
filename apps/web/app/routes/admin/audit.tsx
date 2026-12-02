@@ -1,10 +1,11 @@
 import { SITE } from "@aihot/site";
-import { Form, Link, useSearchParams } from "react-router";
+import { Form, useSearchParams } from "react-router";
 import type { Route } from "./+types/audit";
 import type { AdminAudit } from "@aihot/contracts/admin";
 import { adminGet } from "../../lib/admin.server";
 import { bj } from "../../features/admin/format";
 import { AdminPage, Card, DataTable, Input, Json, Pager } from "../../features/admin/ui";
+import { Link } from "../../lib/link";
 
 
 export async function loader({ request }: Route.LoaderArgs) {
@@ -18,7 +19,7 @@ function subjectLink(subject: string | null) {
   const [kind, id] = [subject.slice(0, subject.indexOf(":")), subject.slice(subject.indexOf(":") + 1)];
   if (kind === "content") return <Link className="text-accent" to={`/admin/content/${id}`}>{subject}</Link>;
   if (kind === "source") return <Link className="text-accent" to={`/admin/sources/${encodeURIComponent(id)}`}>{subject}</Link>;
-  return <span className="font-mono text-[12px]">{subject}</span>;
+  return <span className="font-mono text-ui-caption">{subject}</span>;
 }
 
 export default function Audit({ loaderData }: Route.ComponentProps) {
@@ -36,7 +37,7 @@ export default function Audit({ loaderData }: Route.ComponentProps) {
           empty="Nenhum registro"
           columns={[
             { key: "t", label: "Horário", render: (r) => <span className="num whitespace-nowrap">{bj(r.created_at, true)}</span> },
-            { key: "a", label: "Ação", render: (r) => <span className="font-mono text-[12.5px] text-ink">{r.action}</span> },
+            { key: "a", label: "Ação", render: (r) => <span className="font-mono text-ui-caption-lg text-ink">{r.action}</span> },
             { key: "s", label: "Objeto", render: (r) => subjectLink(r.subject) },
             { key: "who", label: "Quem", render: (r) => r.actor },
             { key: "r", label: "Motivo", render: (r) => <span className="text-ink-2">{r.reason}</span> },

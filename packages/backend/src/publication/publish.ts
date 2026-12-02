@@ -1,19 +1,18 @@
 // Publishing: derive the public projection of one article from its material, the latest judgement,
 // manual overrides and grouping, then record selected-set changes in the sync ledger.
 // Rebuilding only re-reads stored results; it never calls a model.
-import { toPublicApiCategory } from "@aihot/contracts/taxonomy";
-import { SITE } from "@aihot/site";
 import { one, sql, type Tx } from "../db.ts";
 import { sha256, stableJson } from "../lib/ids.ts";
 import { collapseWhitespace, isTargetLanguage } from "../lib/text.ts";
 import type { XPostData } from "../content/materials.ts";
 import { originalPostCopy } from "../content/posts.ts";
-import { itemUrl } from "./links.ts";
+import { API_ITEM_COLUMNS, API_ITEM_FROM, rowToV1, type ApiItemRow, type V1ItemPayload } from "./items.ts";
 import { pickRepresentative, REPRESENTATIVE_COLUMNS, type RepresentativeIdentity } from "./representative.ts";
-import { enqueue, QUEUES, shutdownSignal } from "../jobs/queue.ts";
-import { editorialPolicy, emit } from "../modules.ts";
+import { enqueue, QUEUES } from "../jobs/queue.ts";
+import { shutdownSignal } from "../lib/shutdown.ts";
+import { emit } from "../modules.ts";
 import {
-  bodyModeOf, channelOf, displayTags, isIndexable, isPoolEligible, isSelectable, isIndependentSelectedSource, mayRedistribute, publicSourceName, type SourceFacts,
+  bodyModeOf, channelOf, displayTags, isAwaitingReview, isIndexable, isOriginalSuppressed, isPoolEligible, isSelectable, isIndependentSelectedSource, mayRedistribute, publicSourceName, type SourceFacts,
 } from "./rules.ts";
 import { foldableSelectionCondition, latestCompositeCondition, ownFactEvidenceCondition } from "./scope.ts";
 
@@ -92,22 +91,6 @@ interface PublicationRow {
   seo_excluded_at: Date | null;
 }
 
-export interface V1ItemPayload {
-  id: string;
-  title: string;
-  originalTitle: string | null;
-  summary: string | null;
-  source: { name: string };
-  links: { aihot: string; original: string };
-  publishedAt: string | null;
-  discoveredAt: string;
-  category: string | null;
-  score: number | null;
-  selected: boolean;
-  reason: string | null;
-  attribution: { name: string; url: string };
-}
-
 export interface PublishOptions {
   now?: Date;
   /** Historical import: the item was already public, so it is released at its discovery time. */
@@ -134,28 +117,6 @@ function round1(n: number | null): number | null {
   return n === null || n === undefined ? null : Math.round(Number(n) * 10) / 10;
 }
 
-export function v1Payload(p: {
-  articleId: string; title: string; originalTitle: string | null; summary: string | null; sourceName: string; url: string;
-  publishedAt: Date | null; discoveredAt: Date; category: string | null; score: number | null; selected: boolean; reason: string | null;
-}): V1ItemPayload {
-  const aihot = itemUrl(p.articleId);
-  return {
-    id: p.articleId,
-    title: p.title,
-    originalTitle: p.originalTitle,
-    summary: p.summary,
-    source: { name: p.sourceName },
-    links: { aihot, original: p.url },
-    publishedAt: p.publishedAt ? p.publishedAt.toISOString() : null,
-    discoveredAt: p.discoveredAt.toISOString(),
-    category: toPublicApiCategory(p.category),
-    score: p.score === null ? null : Math.round(p.score),
-    selected: p.selected,
-    reason: p.selected ? p.reason : null,
-    attribution: { name: SITE.name, url: aihot },
-  };
-}
-
 /** Allocates the next ledger sequence under a transaction lock so sequence order equals commit order. */
 async function appendLedger(tx: Tx, articleId: string, op: "upsert" | "remove", payload: V1ItemPayload | null, now: Date): Promise<number> {
   await tx`SELECT pg_advisory_xact_lock(hashtext('selected_ledger'))`;
@@ -177,7 +138,7 @@ async function appendLedger(tx: Tx, articleId: string, op: "upsert" | "remove", 
  */
 async function settleSeats(tx: Tx, factId: number | null, self: string | null, now: Date): Promise<"upsert" | "remove" | null> {
   if (factId === null) {
-    if (self) await tx`UPDATE publications SET seat = true WHERE article_id = ${self} AND NOT seat`;
+    if (self) await tx`UPDATE publications SET seat = true, updated_at = now() WHERE article_id = ${self} AND NOT seat`;
     return null;
   }
   const members = await tx<Array<Pick<PublicationRow, "article_id" | "score" | "source_id"> & RepresentativeIdentity & { body_mode: "full" | "summary"; timeline_at: Date; seat: boolean; holds: boolean }>>`
@@ -190,7 +151,7 @@ async function settleSeats(tx: Tx, factId: number | null, self: string | null, n
   for (const m of members) {
     const seat = !m.holds || isIndependentSelectedSource(m.source_id) || m.article_id === rep?.article_id;
     if (seat === m.seat) continue;
-    await tx`UPDATE publications SET seat = ${seat} WHERE article_id = ${m.article_id}`;
+    await tx`UPDATE publications SET seat = ${seat}, updated_at = now() WHERE article_id = ${m.article_id}`;
     const change = await syncLedger(tx, m.article_id, now);
     if (m.article_id === self) own = change;
   }
@@ -199,19 +160,12 @@ async function settleSeats(tx: Tx, factId: number | null, self: string | null, n
 
 /** Brings one article's place in the selected sync ledger in line with its publication. */
 async function syncLedger(tx: Tx, articleId: string, now: Date): Promise<"upsert" | "remove" | null> {
-  const [p] = await tx<Array<{ selected: boolean; visibility: string; seat: boolean; suppress_original: boolean; title: string; original_title: string | null; summary: string | null;
-    url: string; published_at: Date | null; discovered_at: Date; category: string | null; score: string | number | null; reason: string | null;
-    source_name: string }>>`
-    SELECT p.selected, p.visibility, p.seat, p.suppress_original, p.title, p.original_title, p.summary, p.url, p.published_at, p.discovered_at, p.category,
-           p.score, p.reason, s.name AS source_name
-    FROM publications p JOIN sources s ON s.id = p.source_id WHERE p.article_id = ${articleId}`;
+  const [p] = await tx<(ApiItemRow & { visibility: string; suppress_original: boolean })[]>`
+    SELECT ${API_ITEM_COLUMNS}, p.visibility, p.suppress_original ${API_ITEM_FROM} WHERE p.article_id = ${articleId}`;
   if (!p) return null;
   const [state] = await tx<{ in_set: boolean; payload_hash: string | null }[]>`SELECT in_set, payload_hash FROM selected_state WHERE article_id = ${articleId}`;
-  if (p.selected && p.visibility === "public" && p.seat) {
-    const payload = v1Payload({
-      articleId, title: p.title, originalTitle: p.original_title, summary: p.summary, sourceName: p.source_name, url: p.url,
-      publishedAt: p.published_at, discoveredAt: p.discovered_at, category: p.category, score: p.score === null ? null : Number(p.score), selected: true, reason: p.reason,
-    });
+  if (p.selected && p.visibility === "public") {
+    const payload = rowToV1(p);
     const payloadHash = sha256(stableJson(payload));
     if (state?.in_set && state.payload_hash === payloadHash) return null;
     const seq = await appendLedger(tx, articleId, "upsert", payload, now);
@@ -280,10 +234,8 @@ export async function publishArticleTx(tx: Tx, articleId: string, options: Publi
   const f = override?.fields ?? {};
   // While an editorial policy reviews material, an unanalysed revision withholds its new raw text and media
   // until that revision's own analysis commits; any vetted copy from the prior revision remains available.
-  const awaitingReview = Boolean(editorialPolicy().reviewAnalysis)
-    && source.participation_mode === "editorial"
-    && (!analysis || analysis.input_revision < article.revision);
-  const suppressOriginal = awaitingReview || (typeof f.suppressOriginal === "boolean" ? f.suppressOriginal : analysis?.output?.suppressOriginal === true);
+  const awaitingReview = isAwaitingReview({ participationMode: source.participation_mode, revision: article.revision, analysisRevision: analysis?.input_revision });
+  const suppressOriginal = isOriginalSuppressed({ awaitingReview, override, analysis });
   const withdrawnByAnalysis = analysis?.output?.withdrawn === true;
   const isChineseTitle = isTargetLanguage(article.title, article.language);
   // An X post carries its Chinese in the summary and translation; without a Chinese title its own
@@ -293,7 +245,10 @@ export async function publishArticleTx(tx: Tx, articleId: string, options: Publi
   const title = pickString(f.title, original?.title ?? zhTitle ?? (!suppressOriginal && (isChineseTitle || article.x_post) ? collapseWhitespace(article.title) : null));
   const summary = pickString(f.summary, original ? original.summary : analysis?.summary_zh ?? null);
   const category = pickString(f.category, analysis?.category ?? null);
-  const tags = Array.isArray(f.tags) ? (f.tags as string[]) : [...new Set([...(analysis?.tags ?? []), ...(analysis?.subjects ?? []).map((s) => `entity:${s}`)])];
+  const entityTags = (analysis?.subjects ?? []).map((s) => `entity:${s}`);
+  const tags = Array.isArray(f.tags)
+    ? [...new Set([...(f.tags as string[]), ...((f.tags as string[]).some((t) => t.startsWith("entity:")) ? [] : entityTags)])]
+    : [...new Set([...(analysis?.tags ?? []), ...entityTags])];
   const score = f.score === null || typeof f.score === "number" ? f.score : analysis?.score ?? null;
   const relevance = typeof f.relevance === "string" ? (f.relevance as string) : analysis?.relevance ?? null;
   const judgedSelected = typeof f.selected === "boolean" ? (f.selected as boolean) : analysis?.selected ?? null;
@@ -412,11 +367,17 @@ export async function publishArticleTx(tx: Tx, articleId: string, options: Publi
   // The pool search row follows eligibility; its body part only covers full text the site may show.
   if (eligible) {
     const body = bodyMode === "full" ? (article.body_text ?? "").slice(0, 12000).toLowerCase() : "";
-    await tx`INSERT INTO pool_search (article_id, direct, body) VALUES (${articleId}, ${searchText}, ${body})
+    const poolChanged = await tx`INSERT INTO pool_search (article_id, direct, body) VALUES (${articleId}, ${searchText}, ${body})
              ON CONFLICT (article_id) DO UPDATE SET direct = EXCLUDED.direct, body = EXCLUDED.body
              WHERE pool_search.direct IS DISTINCT FROM EXCLUDED.direct OR pool_search.body IS DISTINCT FROM EXCLUDED.body`;
+    if (poolChanged.count > 0 && !changed) {
+      await tx`UPDATE publications SET updated_at = now() WHERE article_id = ${articleId}`;
+    }
   } else {
-    await tx`DELETE FROM pool_search WHERE article_id = ${articleId}`;
+    const poolDeleted = await tx`DELETE FROM pool_search WHERE article_id = ${articleId}`;
+    if (poolDeleted.count > 0 && !changed) {
+      await tx`UPDATE publications SET updated_at = now() WHERE article_id = ${articleId}`;
+    }
   }
 
   // Content-group push: once, for an item that arrives live and becomes selected (never for imports,
@@ -449,7 +410,7 @@ export async function publishArticleTx(tx: Tx, articleId: string, options: Publi
  */
 export async function setSeoDecision(tx: Tx, articleId: string, indexed: boolean): Promise<PublishResult | null> {
   await tx`UPDATE publications SET seo_indexed_at = CASE WHEN ${indexed} THEN coalesce(seo_indexed_at, now()) ELSE NULL END,
-              seo_excluded_at = CASE WHEN ${indexed} THEN NULL ELSE now() END WHERE article_id = ${articleId}`;
+              seo_excluded_at = CASE WHEN ${indexed} THEN NULL ELSE now() END, updated_at = now() WHERE article_id = ${articleId}`;
   return publishArticleTx(tx, articleId);
 }
 

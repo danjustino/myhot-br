@@ -1,31 +1,41 @@
+import { longDateEn } from "@aihot/contracts/time";
 import { useEffect, useState, type ComponentType } from "react";
-import { IntentLink } from "../components/ui/IntentLink";
 import type { ChangelogRelease, ChangelogResponse } from "@aihot/contracts/site";
 import { SITE } from "@aihot/site";
-import { useLoaderData } from "react-router";
-import { apiGet, cachedPage } from "../lib/api.server";
+import { apiIn, L, localeOf, translator, useLocale, useT } from "../lib/i18n";
+import { useLoaderData, type MetaFunction } from "react-router";
+import { cachedPage, loadOr404, pagePathname } from "../lib/api.server";
 import { pageReuse } from "../lib/page-reuse";
-import { pageMeta } from "../lib/seo";
+import { breadcrumbLd, pageMeta } from "../lib/seo";
 import { setChangelogSeen } from "../lib/local-state";
-import { AsideCard, ReadingLayout } from "../components/ui/Page";
-import { IconChevronRight } from "../components/icons";
+import { AsideCard, MoreLink, ReadingLayout } from "../components/ui/Page";
 import { Inline, dateHeading } from "../features/changelog/text";
 import { PhoneBar } from "../components/shell/PhoneBar";
 import type { Screen } from "../components/shell/screens";
+import { jumpTo, useSwapped } from "../lib/motion";
 
-export const handle: Screen = { tab: "me", name: "Novidades do site" };
+export const handle: Screen = { tab: "me", name: L("Novidades do site", "Changelog") };
 export { pageHeaders as headers } from "../lib/api.server";
 export const { clientLoader, shouldRevalidate } = pageReuse<typeof loader>();
 
 type Release = ChangelogRelease;
 
 export async function loader({ request }: { request: Request }) {
-  return cachedPage(300, await apiGet<ChangelogResponse>("/api/site/changelog", { signal: request.signal }));
+  return cachedPage(300, await loadOr404<ChangelogResponse>(apiIn("/changelog", localeOf(pagePathname(request))), { signal: request.signal }));
 }
 
-export function meta() {
-  return pageMeta({ title: "Novidades do site", description: `Registro de recursos novos, melhorias, avisos e desativações do ${SITE.name}.`, path: "/changelog", image: "/og/pages/changelog.png" });
-}
+export const meta: MetaFunction = ({ location }) => {
+  const locale = localeOf(location.pathname);
+  const t = translator(locale);
+  return pageMeta({
+    locale,
+    title: t("Novidades do site", "Changelog"),
+    description: t(`Registro de recursos novos, melhorias, avisos e desativações do ${SITE.name}.`, `Features, improvements, announcements and retirements at ${SITE.name}.`),
+    path: "/changelog",
+    image: "/og/pages/changelog.png",
+    jsonLd: breadcrumbLd([{ name: SITE.name, path: "/" }, { name: L("Novidades do site", "Changelog"), path: "/changelog" }], locale),
+  });
+};
 
 const KIND_DOT: Record<Release["kind"], string> = {
   Novidade: "bg-accent",
@@ -33,6 +43,8 @@ const KIND_DOT: Record<Release["kind"], string> = {
   Aviso: "bg-amber",
   Desativado: "bg-ink-4",
 };
+
+const KIND_NAMES = { Novidade: L("Novidade", "Updates"), Melhoria: L("Melhoria", "Improvements"), Aviso: L("Aviso", "Announcements"), Desativado: L("Desativado", "Retirements") };
 
 const KINDS = Object.keys(KIND_DOT) as Release["kind"][];
 
@@ -44,7 +56,7 @@ function ReleaseBody({ lines }: { lines: string[] }) {
     else if (Array.isArray(last)) last.push(line.slice(2));
     else blocks.push([line.slice(2)]);
   }
-  const text = "mt-2 max-w-[52em] text-[13.5px] leading-[1.8] text-ink-3";
+  const text = "mt-2 max-w-[52em] text-ui-label-lg leading-[1.8] text-ink-3";
   return blocks.map((b, i) =>
     Array.isArray(b) ? (
       <ul key={i} className={`${text} space-y-1`}>
@@ -67,31 +79,33 @@ function ReleaseBody({ lines }: { lines: string[] }) {
 
 /** One date's releases in a card; `id` is the jump target of the month index. */
 function Day({ date, releases, id }: { date: string; releases: Release[]; id?: string }) {
-  const h = dateHeading(date);
+  const t = useT();
+  const h = dateHeading(date, useLocale());
   return (
     <section id={id} className="card scroll-mt-[calc(var(--bar-h)+1.5rem)] px-5 lg:px-7">
       <h2 className="flex items-baseline gap-3 border-b border-line-soft py-4">
-        <time dateTime={date} className="text-[18px] font-bold text-ink">
+        <time dateTime={date} className="text-ui-heading-sm font-bold text-ink">
           {h.label}
         </time>
-        <span className="text-[12px] text-ink-4">{h.weekday}</span>
+        <span className="text-ui-caption text-ink-4">{h.weekday}</span>
       </h2>
       <ol>
         {releases.map((r) => (
           <li
-            key={`${r.date}-${r.time}-${r.title}`}
+            key={r.id ?? `${r.date}-${r.time}-${r.title}`}
+            id={r.id ? `r-${r.id}` : undefined}
             className={`grid gap-x-8 gap-y-2 border-b border-line-soft py-5 last:border-b-0 sm:grid-cols-[88px_minmax(0,1fr)] ${r.urgent ? "-mx-5 border-l-4 border-l-hot bg-hot-soft pl-4 pr-5 lg:-mx-7 lg:pl-6 lg:pr-7" : ""}`}
           >
             <div className="flex items-center gap-3 sm:block">
-              <span className="mono block text-[12.5px] text-ink-3">{r.time}</span>
-              <span className="inline-flex items-center gap-1.5 text-[11.5px] text-ink-4 sm:mt-1.5">
+              <span className="mono block text-ui-caption-lg text-ink-3">{r.time}</span>
+              <span className="inline-flex items-center gap-1.5 text-ui-caption-md text-ink-4 sm:mt-1.5">
                 <span className={`size-1.5 rounded-full ${r.urgent ? "bg-hot" : KIND_DOT[r.kind]}`} aria-hidden="true" />
-                {r.kind}
+                {t(KIND_NAMES[r.kind])}
               </span>
             </div>
             <article className={`min-w-0 sm:border-l sm:pl-8 ${r.urgent ? "sm:border-hot/40" : "sm:border-line"}`}>
-              {r.urgent && <span className="mb-2 inline-flex rounded-full bg-hot px-2.5 py-0.5 text-[12px] font-semibold text-white">Importante</span>}
-              <h3 className={`text-[15px] font-bold leading-snug ${r.urgent ? "text-hot" : "text-ink"}`}>{r.title}</h3>
+              {r.urgent && <span className="mb-2 inline-flex rounded-full bg-hot px-2.5 py-0.5 text-ui-caption font-semibold text-white">{t("Importante", "Important")}</span>}
+              <h3 className={`text-ui-body font-bold leading-snug ${r.urgent ? "text-hot" : "text-ink"}`}>{r.title}</h3>
               <ReleaseBody lines={r.body} />
             </article>
           </li>
@@ -118,7 +132,7 @@ function FeatureDay({ date, releases, Drawing }: { date: string; releases: Relea
   return (
     <>
       {features.map((r, i) => (
-        <Drawing key={`${r.date}-${r.time}`} release={r} id={i === 0 ? `d-${date}` : undefined} />
+        <Drawing key={r.id ?? `${r.date}-${r.time}`} release={r} id={i === 0 ? `d-${date}` : (r.id ? `r-${r.id}` : undefined)} />
       ))}
       {plain.length > 0 && <Day date={date} releases={plain} />}
     </>
@@ -126,9 +140,11 @@ function FeatureDay({ date, releases, Drawing }: { date: string; releases: Relea
 }
 
 export default function ChangelogPage() {
+  const t = useT();
   const data = useLoaderData<typeof loader>();
   useEffect(() => setChangelogSeen(data.latestVersion), [data.latestVersion]);
   const [kind, setKind] = useState<Release["kind"] | null>(null);
+  const filtered = useSwapped(kind ?? "all");
   const groups = new Map<string, Release[]>();
   for (const r of data.releases) if (!kind || r.kind === kind) groups.set(r.date, [...(groups.get(r.date) ?? []), r]);
   // Month → the newest date shown in it (the jump target) and how many entries it holds.
@@ -141,7 +157,7 @@ export default function ChangelogPage() {
 
   const aside = (
     <>
-      <AsideCard title="Por tipo" className="hidden side:block">
+      <AsideCard title={t("Por tipo", "Filter by type")} className="hidden side:block">
         <div className="-mx-2 -mb-1">
           {[null, ...KINDS].map((k) => (
             <button
@@ -149,45 +165,46 @@ export default function ChangelogPage() {
               type="button"
               onClick={() => setKind(k)}
               aria-pressed={kind === k}
-              className={`flex w-full items-center gap-2.5 rounded-control px-2 py-2 text-left text-[13.5px] transition-colors ${kind === k ? "bg-well font-medium text-ink" : "text-ink-2 hover:bg-bg-sunk hover:text-ink"}`}
+              className={`flex w-full items-center gap-2.5 rounded-control px-2 py-2 text-left text-ui-label-lg transition-colors ${kind === k ? "bg-well font-medium text-ink" : "text-ink-2 hover:bg-bg-sunk hover:text-ink"}`}
             >
               <span className={`size-1.5 rounded-full ${k ? KIND_DOT[k] : "bg-ink-2"}`} aria-hidden="true" />
-              <span className="flex-1">{k ?? "Todos"}</span>
-              <span className="num text-[12px] text-ink-4">{k ? data.releases.filter((r) => r.kind === k).length : data.releases.length}</span>
+              <span className="flex-1">{k ? t(KIND_NAMES[k]) : t("Tudo", "All")}</span>
+              <span className="num text-ui-caption text-ink-4">{k ? data.releases.filter((r) => r.kind === k).length : data.releases.length}</span>
             </button>
           ))}
         </div>
       </AsideCard>
-      <AsideCard title="Por mês" className="hidden side:block">
-        <nav aria-label="Por mês" className="-mx-2 -mb-1">
+      <AsideCard title={t("Por mês", "By month")} className="hidden side:block">
+        <nav aria-label={t("Por mês", "By month")} className="-mx-2 -mb-1">
           {[...months.entries()].map(([month, m]) => {
             const [y, mo] = month.split("-").map(Number) as [number, number];
             return (
-              <a key={month} href={`#d-${m.first}`} className="flex items-center justify-between rounded-control px-2 py-2 text-[13.5px] text-ink-2 transition-colors hover:bg-bg-sunk hover:text-ink">
-                {mo}/{y}<span className="num text-[12px] text-ink-4">{m.count}</span>
+              <a key={month} href={`#d-${m.first}`} onClick={(e) => jumpTo(e, `d-${m.first}`)} className="flex items-center justify-between rounded-control px-2 py-2 text-ui-label-lg text-ink-2 transition-colors hover:bg-bg-sunk hover:text-ink">
+                {t(`${mo}/${y}`, longDateEn(month))}<span className="num text-ui-caption text-ink-4">{t(`${m.count}`, String(m.count))}</span>
               </a>
             );
           })}
         </nav>
       </AsideCard>
-      <AsideCard title="Ideias ou problemas">
-        <p className="text-[13px] leading-[1.75] text-ink-3">Recursos que você quer, coisas que incomodam no uso: conte tudo na página de feedback.</p>
-        <IntentLink viewTransition to="/feedback" className="mt-3 inline-flex items-center gap-1 text-[13px] font-medium text-accent hover:underline">
-          Enviar feedback <IconChevronRight size={14} />
-        </IntentLink>
+      <AsideCard title={t("Ideias ou problemas", "Ideas or problems?")}>
+        <p className="text-ui-label leading-[1.75] text-ink-3">{t("Recursos que você quer, coisas que incomodam no uso: conte tudo na página de feedback.", "Tell us what you’d like to see or what isn’t working for you.")}</p>
+        <MoreLink size="md" to="/feedback" className="mt-3">
+          {t("Enviar feedback", "Send feedback")}
+        </MoreLink>
       </AsideCard>
     </>
   );
 
   return (
     <>
-    <PhoneBar back={{ to: "/more", label: "Meu" }} title="Novidades do site" />
+    <PhoneBar back={{ to: "/more", label: t("Meu", "Me") }} title={t("Novidades do site", "Changelog")} />
     <ReadingLayout aside={aside}>
       <header className="pb-6">
-        <h1 data-page-title="" className="text-[24px] font-semibold leading-[1.3] text-ink">Novidades do site</h1>
-        <p className="mt-1.5 text-[13px] text-ink-3">Recursos novos, ajustes e desativações ficam registrados aqui.</p>
+        <h1 data-page-title="" className="text-ui-heading-lg font-semibold leading-[1.3] text-ink">{t("Novidades do site", "Changelog")}</h1>
+        <p className="mt-1.5 text-ui-label text-ink-3">{t("Recursos novos, ajustes e desativações ficam registrados aqui.", "New features, improvements and retirements.")}</p>
       </header>
-      <div className="space-y-4">
+      {/* Another type: its releases fade in where the last list was. */}
+      <div key={kind ?? "all"} className={`space-y-4 ${filtered ? "anim-fade-in" : ""}`}>
         {[...groups.entries()].map(([date, releases]) => {
           if (SITE_FEATURE && releases.some((r) => r.feature)) return <FeatureDay key={date} date={date} releases={releases} Drawing={SITE_FEATURE} />;
           return <Day key={date} id={`d-${date}`} date={date} releases={releases} />;

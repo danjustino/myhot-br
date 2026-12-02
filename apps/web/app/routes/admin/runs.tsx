@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { SITE } from "@aihot/site";
-import { Link, useFetcher } from "react-router";
+import { useFetcher } from "react-router";
 import { useEffect } from "react";
 import type { Route } from "./+types/runs";
 import type { AdminDeliveryIssue, AdminReceiptIssue, AdminRuns } from "@aihot/contracts/admin";
@@ -8,6 +8,7 @@ import { adminGet } from "../../lib/admin.server";
 import { useAdminAction } from "../../features/admin/action";
 import { ago, bj, duration, num } from "../../features/admin/format";
 import { AdminPage, Badge, Button, Card, DataTable, Dot, Empty, Field, Json, ReasonDialog, Select, Stat, Time } from "../../features/admin/ui";
+import { Link } from "../../lib/link";
 
 
 export async function loader({ request }: Route.LoaderArgs) {
@@ -42,11 +43,11 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
   const failing = r.jobs.filter((j) => j.status === "failed");
 
   return (
-    <AdminPage title="Execuções" subtitle={<>Tarefas, filas, atrasos das fontes e recibos e envios que precisam de conferência manual. Atualiza a cada 20 segundos · última verificação {bj(r.checkedAt)}</>}>
+    <AdminPage title="Execuções" subtitle={<>Tarefas, filas, atrasos das fontes e recibos e envios que precisam de conferência manual. Atualiza a cada 20 segundos · última checagem {bj(r.checkedAt)}</>}>
       <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-5">
         <Stat
           label="worker"
-          value={<span className="inline-flex items-center gap-2 text-[18px]"><Dot tone={worker?.alive ? "ok" : "bad"} />{worker ? (worker.alive ? "Rodando" : "Sinal interrompido") : "Sem sinal"}</span>}
+          value={<span className="inline-flex items-center gap-2 text-ui-heading-sm"><Dot tone={worker?.alive ? "ok" : "bad"} />{worker ? (worker.alive ? "rodando" : "Sinal interrompido") : "Sem sinal"}</span>}
           hint={worker ? `${worker.host} · sinal ${ago(worker.at)}` : "O worker não enviou sinal de vida"}
         />
         <Stat label="Fila acumulada" value={num(queued)} tone={queued > 500 ? "warn" : undefined} hint="Na fila e aguardando nova tentativa" />
@@ -57,25 +58,25 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
 
       {r.grouping.waiting > 0 && (
         <Card className="mb-5" title="Destaques aguardando checagem de duplicidade" right={<span>{num(r.grouping.waiting)} aguardando · {num(r.grouping.needsAttention)} há mais de 10 minutos</span>} pad={false} scrollable>
-          <p className="px-4 py-3 text-[13px] text-ink-3">Estas notícias já atingiram os critérios de destaque e só entram depois de confirmar que não são repetidas. Mostra no máximo as 30 que esperam há mais tempo.</p>
+          <p className="px-4 py-3 text-ui-label text-ink-3">Estas notícias já atingiram os critérios de destaque e só entram depois de confirmar que não são repetidas. Mostra no máximo as 30 que esperam há mais tempo.</p>
           <DataTable dense rows={r.grouping.items} rowKey={(item) => item.articleId} columns={[
             { key: "title", label: "Notícia", render: (item) => <Link className="text-accent" to={`/admin/content/${item.articleId}`}>{item.title}</Link> },
             { key: "since", label: "Aguardando desde", render: (item) => <Time at={item.since} /> },
             { key: "recovery", label: "Próximo passo", render: (item) => <Badge tone={item.recovery === "manual" ? "bad" : "warn"}>{item.recovery === "manual" ? "Precisa de ação para retomar" : item.recovery === "receipt" ? "Retoma sozinho após o resultado pago" : "Em processamento automático"}</Badge> },
-            { key: "error", label: "Motivo", render: (item) => <span className="line-clamp-2 text-[12px] text-ink-3">{item.receiptId ? `Recibo #${item.receiptId} · ` : ""}{item.error ?? "Aguardando confirmação de identidade"}</span> },
+            { key: "error", label: "Motivo", render: (item) => <span className="line-clamp-2 text-ui-caption text-ink-3">{item.receiptId ? `Recibo #${item.receiptId} · ` : ""}{item.error ?? "Aguardando confirmação de identidade"}</span> },
           ]} />
         </Card>
       )}
 
       <div className="grid gap-5 xl:grid-cols-2">
-        <Card title="Filas" pad={false} scrollable>
+        <Card title="Fila" pad={false} scrollable>
           <DataTable
             dense
             rows={[...backlog.entries()]}
             rowKey={([name]) => name}
             empty="A fila está vazia"
             columns={[
-              { key: "n", label: "Fila", render: ([name]) => <span className="font-mono text-[12.5px]">{name}</span> },
+              { key: "n", label: "Fila", render: ([name]) => <span className="font-mono text-ui-caption-lg">{name}</span> },
               ...(["created", "retry", "active"] as const).map((st) => ({
                 key: st,
                 label: STATE_LABEL[st],
@@ -92,7 +93,7 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
             rows={r.jobs}
             rowKey={(j) => j.job}
             columns={[
-              { key: "j", label: "Tarefa", render: (j) => <span className="font-mono text-[12.5px]">{j.job}</span> },
+              { key: "j", label: "Tarefa", render: (j) => <span className="font-mono text-ui-caption-lg">{j.job}</span> },
               { key: "s", label: "Última", render: (j) => <Badge tone={j.status === "ok" ? "ok" : j.status === "failed" ? "bad" : "muted"} title={j.error ?? undefined}>{j.status ?? "rodando"}</Badge> },
               { key: "at", label: "Horário", render: (j) => <Time at={j.started_at} /> },
               { key: "d", label: "Duração", align: "right", render: (j) => duration(j.started_at, j.finished_at) },
@@ -109,10 +110,10 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
             rows={r.failedJobs}
             rowKey={(j) => j.name}
             columns={[
-              { key: "n", label: "Fila", render: (j) => <span className="font-mono text-[12.5px]">{j.name}</span> },
+              { key: "n", label: "Fila", render: (j) => <span className="font-mono text-ui-caption-lg">{j.name}</span> },
               { key: "c", label: "Falhas", align: "right", render: (j) => num(j.failed) },
               { key: "l", label: "Última", render: (j) => <Time at={j.last} /> },
-              { key: "o", label: "Último erro", render: (j) => <span className="line-clamp-2 font-mono text-[11.5px] text-ink-3">{j.last_output}</span> },
+              { key: "o", label: "Último erro", render: (j) => <span className="line-clamp-2 font-mono text-ui-caption-md text-ink-3">{j.last_output}</span> },
             ]}
           />
         </Card>
@@ -130,7 +131,7 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
               { key: "s", label: "Status", render: (x) => <Badge tone={x.status === "unknown" ? "bad" : "warn"}>{x.status}</Badge> },
               { key: "w", label: "Serviço", render: (x) => <span className="whitespace-nowrap">{x.service}{x.model ? ` · ${x.model}` : ""}</span> },
               { key: "p", label: "Finalidade", render: (x) => (x.subject && /^[\w-]{10,}$/.test(x.subject) && x.purpose.includes("analy") ? <Link className="text-accent" to={`/admin/content/${x.subject}`}>{x.purpose}</Link> : x.purpose) },
-              { key: "e", label: "Erro", render: (x) => <span className="line-clamp-2 text-[12px] text-ink-3" title={x.error ?? ""}>{x.error}</span> },
+              { key: "e", label: "Erro", render: (x) => <span className="line-clamp-2 text-ui-caption text-ink-3" title={x.error ?? ""}>{x.error}</span> },
               { key: "a", label: "", render: (x) => (x.status === "unknown" ? <Button size="sm" onClick={() => setReceipt(x)}>Conferir</Button> : null) },
             ]}
           />
@@ -164,7 +165,7 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
               { key: "h", label: "Saúde", render: (s) => <Badge tone={s.health === "failing" ? "bad" : s.health === "degraded" ? "warn" : "muted"}>{s.health}</Badge> },
               { key: "ok", label: "Último sucesso", render: (s) => <Time at={s.last_ok_at} /> },
               { key: "nx", label: "Coleta prevista", render: (s) => <Time at={s.next_fetch_at} /> },
-              { key: "e", label: "Erro", render: (s) => <span className="line-clamp-1 text-[12px] text-ink-3" title={s.last_error ?? ""}>{s.last_error}</span> },
+              { key: "e", label: "Erro", render: (s) => <span className="line-clamp-1 text-ui-caption text-ink-3" title={s.last_error ?? ""}>{s.last_error}</span> },
             ]}
           />
         </Card>
@@ -184,10 +185,10 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
             rowKey={(e) => e.error}
             empty="Nenhuma falha de processamento"
             columns={[
-              { key: "e", label: "Erro", render: (e) => <span className="font-mono text-[11.5px] text-ink-2">{e.error}</span> },
+              { key: "e", label: "Erro", render: (e) => <span className="font-mono text-ui-caption-md text-ink-2">{e.error}</span> },
               { key: "n", label: "Itens", align: "right", render: (e) => num(e.n) },
               { key: "x", label: "Exemplo", render: (e) => <Link className="text-accent" to={`/admin/content/${e.example}`}>Ver</Link> },
-              { key: "l", label: "Último", render: (e) => <Time at={e.last} /> },
+              { key: "l", label: "Última", render: (e) => <Time at={e.last} /> },
               { key: "a", label: "", align: "right", render: (e) => <Button size="sm" onClick={() => setRequeue(e.error)}>Reprocessar</Button> },
             ]}
           />
@@ -202,13 +203,13 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
             rowKey={(t) => t.id}
             columns={[
               { key: "at", label: "Início", render: (t) => <span className="num whitespace-nowrap">{bj(t.started_at)}</span> },
-              { key: "j", label: "Tarefa", render: (t) => <span className="font-mono text-[12px]">{t.job}</span> },
+              { key: "j", label: "Tarefa", render: (t) => <span className="font-mono text-ui-caption">{t.job}</span> },
               { key: "s", label: "Resultado", render: (t) => <Badge tone={t.status === "ok" ? "ok" : t.status === "failed" ? "bad" : "muted"} title={t.error ?? undefined}>{t.status ?? "rodando"}</Badge> },
               { key: "d", label: "Duração", align: "right", render: (t) => duration(t.started_at, t.finished_at) },
             ]}
           />
         </Card>
-        <Card title="Envios externos" pad={false} scrollable>
+        <Card title="Envio externo" pad={false} scrollable>
           {r.ingest.length ? (
             <DataTable
               dense
@@ -230,7 +231,7 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
 
       {r.processes.length > 0 && (
         <Card className="mt-5" title="Processos">
-          <ul className="grid gap-2 text-[13px] sm:grid-cols-2 lg:grid-cols-3">
+          <ul className="grid gap-2 text-ui-label sm:grid-cols-2 lg:grid-cols-3">
             {r.processes.map((p) => (
               <li key={p.role} className="flex items-center gap-2">
                 <Dot tone={p.alive ? "ok" : "bad"} />

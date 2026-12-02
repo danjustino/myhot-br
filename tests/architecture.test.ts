@@ -4,33 +4,54 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { assertNoViolations, sourceFiles, stripComments, topLevelCalls } from "./source-checks.ts";
+import { presentationAssertions, rawLoaderPaths } from "./lesson-checks.ts";
+import { clockViolationsByFile } from "./test-clock.ts";
 import { after, test } from "node:test";
+import { importCycles, staticImportGraph, workspaceImportPath } from "./import-graph.ts";
+import { fontSizeViolations } from "./font-size.ts";
+import { cssMotionTokens, motionViolations } from "./motion.ts";
+import { routerLinkViolations, webTextViolations } from "./web-text.ts";
+import { ARTICLE_ID_PATTERN } from "@aihot/contracts/taxonomy";
+import { SITE } from "@aihot/site";
 import { closeDb, sql } from "@aihot/backend/db";
 
 after(closeDb);
 
+test("test fixtures and identities do not depend on the wall clock", () => {
+  assertNoViolations(clockViolationsByFile());
+});
+
+test("page loaders identify document and data requests by the same pathname", async () => {
+  const { pagePathname } = await import("../apps/web/app/lib/api.server.ts");
+  for (const [document, data] of [["/", "/_.data"], ["/example", "/example.data"], ["/example/2026-11", "/example/2026-11.data"]]) {
+    for (const path of [document, data]) assert.equal(pagePathname(new Request(`https://example.org${path}?page=2`)), document);
+  }
+  const found = rawLoaderPaths();
+  assert.deepEqual(found, [], found.join("\n"));
+});
+
+test("browser assertions describe visible behavior", () => {
+  assertNoViolations(presentationAssertions());
+});
+
 const ROOT = path.resolve(import.meta.dirname, "..");
 const BACKEND = "packages/backend/src";
 
-/**
- * The source files under a folder, each named by its path from the repository root with "/" between the
- * parts on every system (path.relative gives backslashes on Windows): the rules compare and join these
- * names as POSIX paths.
- */
 function sources(dir: string, kind = /\.tsx?$/): Array<{ file: string; text: string }> {
-  const out: Array<{ file: string; text: string }> = [];
-  for (const entry of readdirSync(path.join(ROOT, dir), { withFileTypes: true, recursive: true })) {
-    if (!entry.isFile() || !kind.test(entry.name)) continue;
-    const full = path.join(entry.parentPath, entry.name);
-    const file = path.relative(ROOT, full).split(path.sep).join("/");
-    if (/\/(node_modules|build|\.react-router)\//.test(file)) continue;
-    out.push({ file, text: readFileSync(full, "utf8") });
-  }
-  return out;
+  return sourceFiles(dir).filter(file => kind.test(file))
+    .map(file => ({ file, text: readFileSync(path.join(ROOT, file), "utf8") }));
 }
 
 /** Module specifiers a file imports (static, dynamic and type imports). */
 const specifiers = (text: string) => [...text.matchAll(/\b(?:from|import)\s*\(?\s*["']([^"']+)["']/g)].map((m) => m[1]!);
+
+test("browser suites run in the web checks before the parallel backend tests", () => {
+  const misplaced = sourceFiles("*.test.ts").filter(file =>
+    /^(?:modules\/[^/]+\/)?tests\//.test(file)
+    && /\b(?:chromium|firefox|webkit)\.launch\s*\(/.test(readFileSync(path.join(ROOT, file), "utf8")));
+  assert.deepEqual(misplaced, [], `请把使用浏览器的测试放进 apps/web/tests 或本模块的 web/tests，随网页测试顺序运行：\n${misplaced.join("\n")}`);
+});
 
 /** A specifier as a path under packages/backend/src (`events/group.ts`), or null outside the backend. */
 function backendPath(file: string, spec: string): string | null {
@@ -44,16 +65,51 @@ function violations(files: Array<{ file: string; text: string }>, broken: (file:
   return files.flatMap(({ file, text }) => specifiers(text).filter((spec) => broken(file, spec)).map((spec) => `${file} → ${spec}`));
 }
 
-test("the web reaches the backend only over HTTP", () => {
-  const found = violations([...sources("apps/web"), ...moduleWeb()], (_file, spec) => spec.startsWith("@aihot/backend") || spec.includes("packages/backend") || spec === "postgres" || spec === "pg-boss");
-  assert.deepEqual(found, [], "apps/web imports backend code; read it through /api/site or /api/admin instead");
+test("static imports and re-exports do not form initialization cycles", () => {
+  const paths = importCycles(staticImportGraph()).map(files => files.join(" → "));
+  assert.deepEqual(paths, [], `请把环中共享的规则放回业务所有者，移除反向依赖：\n${paths.join("\n")}`);
 });
 
-test("packages never import the apps, and nothing below the admin imports it", () => {
-  assert.deepEqual(violations(sources("packages"), (_file, spec) => /(^|\/)apps\//.test(spec)), []);
+test("the web reaches the backend only over HTTP", () => {
+  const server = /^(?:packages\/backend\/|apps\/(?:api|worker)\/|modules\/[^/]+\/(?:backend\/|api\/|server(?:\.|$))|site\/modules\/server(?:\.|$))/;
+  const found = violations([...sources("apps/web"), ...moduleWeb()], (file, spec) =>
+    spec === "postgres" || spec === "pg-boss" || server.test(workspaceImportPath(file, spec) ?? ""));
+  assert.deepEqual(found, [], "网页通过 HTTP 读取服务端数据；共享的类型和数据定义放在契约中");
+});
+
+test("packages never import the apps, contracts stay pure, and nothing below the admin imports it", () => {
+  assert.deepEqual(violations(sources("packages"), (file, spec) => workspaceImportPath(file, spec)?.startsWith("apps/") === true),
+    [], "共享包依赖应用代码，请将共用定义放回业务包或契约");
+  assert.deepEqual(violations(sources("packages/contracts/src"), (file, spec) => {
+    const target = workspaceImportPath(file, spec);
+    return !!target && !target.startsWith("packages/contracts/") && !target.startsWith("site/") && !target.startsWith("industry/");
+  }), [], "contracts 只承载纯数据结构与规则，不得依赖 backend、apps 或 modules");
   const found = violations([...sources("packages/backend/src"), ...sources("apps/worker")], (file, spec) =>
     !file.startsWith("packages/backend/src/admin/") && (backendPath(file, spec)?.startsWith("admin/") ?? false));
   assert.deepEqual(found, [], "admin/ is the top layer: move what others need to the folder that owns it");
+});
+
+test("backend directories keep decoupled boundaries and shutdownSignal has one source", () => {
+  const editorialAndEvents = violations([...sources(BACKEND + "/editorial"), ...sources(BACKEND + "/events")], (file, spec) => {
+    const target = backendPath(file, spec);
+    return !!target?.startsWith("jobs/") && target !== "jobs/queue.ts";
+  });
+  assert.deepEqual(editorialAndEvents, [], "submit work through jobs/queue.ts; worker implementations depend on editorial and events");
+  const reportsToJobs = violations(sources(BACKEND + "/reports"), (file, spec) => backendPath(file, spec)?.startsWith("jobs/") ?? false);
+  assert.deepEqual(reportsToJobs, [], "reports/ must not import jobs/");
+  const mediaOut = violations(sources(BACKEND + "/media"), (file, spec) => {
+    const target = backendPath(file, spec);
+    return !!target && (target.startsWith("publication/") || target.startsWith("notify/"));
+  });
+  assert.deepEqual(mediaOut, [], "media/ must not depend on publication/ or notify/");
+  const modulesOut = violations(sources(BACKEND).filter(({ file }) => file === `${BACKEND}/modules.ts`), (file, spec) =>
+    backendPath(file, spec)?.startsWith("notify/") ?? false);
+  assert.deepEqual(modulesOut, [], "modules.ts must not depend on notify/");
+  const shutdownImports = [...sources(BACKEND), ...sources("apps"), ...modules()].flatMap(({ file, text }) =>
+    [...stripComments(text).matchAll(/\bimport\s+\{[^}]*\bshutdownSignal\b[^}]*\}\s+from\s+["']([^"']+)["']/g)]
+      .filter(([, spec]) => backendPath(file, spec!) !== "lib/shutdown.ts")
+      .map(([, spec]) => `${file} → ${spec}`));
+  assert.deepEqual(shutdownImports, [], "import shutdownSignal only from backend/lib/shutdown.ts");
 });
 
 // Public routes read through the public read faces; the rest are the reader's own writes (feedback) and
@@ -72,22 +128,31 @@ test("public routes read content only through the public read layer", () => {
   assert.deepEqual(found, [], "a public route imports backend internals; add or reuse a function in publication/");
 });
 
-// Tables whose rules must not be rewritten elsewhere: the public projection and its sync ledger, paid
-// receipts, content pushes, grouping, and the audit trail. Other code reads them freely.
+// Engine tables whose rules must not be rewritten elsewhere: the public projection and its sync ledger,
+// paid receipts, content pushes, grouping, and the audit trail. Other code reads them freely.
 const OWNERS: Record<string, string> = {
   publications: "publication/", selected_ledger: "publication/", selected_state: "publication/", pool_search: "publication/",
-  receipts: "providers/receipts.ts", receipt_attempts: "providers/receipts.ts",
+  receipts: "providers/receipts.ts", receipt_attempts: "providers/receipts.ts", embeddings: "providers/embeddings.ts",
   deliveries: "notify/",
   facts: "events/", fact_articles: "events/", stories: "events/", story_signals: "events/", story_aliases: "events/", story_links: "events/",
-  story_digests: "events/", grouping_decisions: "events/", grouping_overrides: "events/",
+  story_digests: "events/", grouping_decisions: "events/", grouping_overrides: "events/", hot_rankings: "events/hot.ts", story_heat_hourly: "events/hot.ts",
+  reports: "reports/", report_revisions: "reports/",
+  article_discoveries: "content/materials.ts", article_revisions: "content/materials.ts",
+  english_copy: "editorial/english.ts", quote_translations: "editorial/translate.ts", translation_attempts: "editorial/translate.ts",
+  admin_sessions: "admin/auth.ts", admin_users: "admin/auth.ts", editorial_overrides: "admin/content.ts",
+  selectbench_runs: "admin/selectbench.ts", selectbench_results: "admin/selectbench.ts",
   audit_log: "audit.ts",
   feedback_submission_state: "operations/feedback.ts",
-  reader_previewers: "../../../modules/accounts/backend/",
-  reader_sync_usage: "../../../modules/accounts/backend/",
-  reader_accounts: "../../../modules/accounts/backend/", reader_logins: "../../../modules/accounts/backend/",
-  reader_sessions: "../../../modules/accounts/backend/", reader_codes: "../../../modules/accounts/backend/",
-  reader_code_sends: "../../../modules/accounts/backend/", reader_data: "../../../modules/accounts/backend/",
 };
+
+// Engine settings keys that belong to one owner; callers read and write them through that owner's functions.
+const SETTINGS_OWNERS: ReadonlyArray<{ pattern: RegExp; key: string; owner: string }> = [
+  { pattern: /["'`]webhook\.event\./, key: "webhook.event.*", owner: "notify/agent.ts" },
+  { pattern: /["'`]models\./, key: "models.*", owner: "editorial/models.ts" },
+  { pattern: /["'`]heartbeat\./, key: "heartbeat.*", owner: "operations/heartbeat.ts" },
+  { pattern: /["'`]backup\.last["'`]/, key: "backup.last", owner: "operations/backup.ts" },
+  { pattern: /["'`]contact_qr["'`]/, key: "contact_qr", owner: "site/contact.ts" },
+];
 
 test("the tables that carry a rule are written only by the code that owns it", () => {
   const found: string[] = [];
@@ -96,6 +161,21 @@ test("the tables that carry a rule are written only by the code that owns it", (
     for (const [, table] of text.matchAll(/\b(?:INSERT\s+INTO|DELETE\s+FROM|UPDATE)\s+([a-z_]+)\b/gi)) {
       const owner = OWNERS[table!.toLowerCase()];
       if (owner && !own.startsWith(owner)) found.push(`${file} writes ${table} (owner ${owner})`);
+    }
+  }
+  assert.deepEqual(found, []);
+});
+
+test("encapsulated settings keys are queried only by their owners", () => {
+  const found: string[] = [];
+  for (const { file, text } of [...sources(BACKEND), ...sources("apps/api/src"), ...sources("apps/worker/src"), ...modules()]) {
+    const clean = stripComments(text);
+    if (!/\b(?:FROM|INTO|UPDATE)\s+settings\b/i.test(clean)) continue;
+    const own = path.posix.relative(BACKEND, file);
+    for (const rule of SETTINGS_OWNERS) {
+      if (rule.pattern.test(clean) && !own.startsWith(rule.owner)) {
+        found.push(`${file} queries settings key ${rule.key} directly (owner ${rule.owner})`);
+      }
     }
   }
   assert.deepEqual(found, []);
@@ -110,6 +190,31 @@ test("the public scope and the composite rule are spelled once, in publication/s
   assert.deepEqual(found, [], "use the predicates of publication/scope.ts");
 });
 
+test("public article lists share their fields and browse predicate", () => {
+  const found: string[] = [];
+  for (const { file, text } of [...sources(BACKEND), ...sources("apps/api/src"), ...modules()]) {
+    // A SELECT can follow a CTE or contain an optional SQL fragment. Inspect each field list separately.
+    for (const match of text.matchAll(/(?:\bSELECT\s+|sql`)([^;`]*?)\bFROM\b|(?:\bSELECT\s+|sql`)([^;`]+?)`/gi)) {
+      const projection = match[1] ?? match[2]!;
+      if (/\bp\.article_id\s+AS\s+id\b/i.test(projection) && ["p.title", "p.summary", "p.url", "p.category", "p.published_at", "s.name"].every(c => projection.includes(c))
+        && !(file === `${BACKEND}/publication/items.ts` && text.slice(0, match.index).endsWith("PUBLIC_ITEM_COLUMNS = "))) {
+        found.push(`${file}:${text.slice(0, match.index).split("\n").length} 请引用 publication/items.ts 的 PUBLIC_ITEM_COLUMNS`);
+      }
+    }
+    if (file !== `${BACKEND}/publication/scope.ts` && /\bp\.score\s*(?:>=|>)\s*\$\{SELECTION\.browseFloor\}/.test(text)) {
+      found.push(`${file} 请使用 publication/scope.ts 的 browsedCondition`);
+    }
+  }
+  assert.deepEqual(found, [], found.join("\n"));
+});
+
+test("WeChat post identity is decoded only by lib/url.ts", () => {
+  const duplicates = [...sources(BACKEND), ...modules()].filter(({ file, text }) => file !== `${BACKEND}/lib/url.ts`
+    && /(?:searchParams\.(?:get|set)\(\s*["']__biz["']|\[\s*["']__biz["']\s*,\s*["']mid["']\s*,\s*["']idx["'])/.test(text));
+  assert.deepEqual(duplicates.map(({ file }) => file), [],
+    "使用 wechatPostUrl 读取公众号文章编号，使用 materialIdentityForUrl 查历史签名或短链；采集列表和入库统一用 resolveMaterialIdentity");
+});
+
 // Nothing kept that nothing uses. Stored state and settings outlive the code that used them, and an
 // unread field still costs a query; each check names what to delete. They compare names, so a column
 // whose name its table's code also uses for something else slips through. Tests, fixtures and local
@@ -122,6 +227,12 @@ const moduleWeb = (kind?: RegExp) => modules(kind).filter(({ file }) => /^module
 const production = () => [...PRODUCTION.flatMap((dir) => sources(dir)), { file: "apps/web/server.ts", text: readFileSync(path.join(ROOT, "apps/web/server.ts"), "utf8") }, ...modules()];
 const words = (text: string) => new Set(text.match(/[A-Za-z_][A-Za-z0-9_]*/g));
 
+test("article identifiers use the same format at every entry point", () => {
+  const copies = production().filter(({ file, text }) =>
+    file !== "packages/contracts/src/taxonomy.ts" && text.includes(ARTICLE_ID_PATTERN.toString()));
+  assert.deepEqual(copies.map(({ file }) => file), [], "请引用 @aihot/contracts/taxonomy 的 ARTICLE_ID_PATTERN 校验文章编号");
+});
+
 test("every table and column is used by the code that reads and writes the database", async () => {
   const files = [...["packages/backend/src", "apps/api/src", "apps/worker/src"].flatMap((dir) => sources(dir)), ...modules()].map(({ text }) => words(text));
   const columns = await sql<{ table_name: string; column_name: string }[]>`
@@ -130,8 +241,8 @@ test("every table and column is used by the code that reads and writes the datab
   for (const { table_name: table, column_name: column } of columns) {
     const users = files.filter((names) => names.has(table));
     if (users.length === 0) unused.add(`table ${table}`);
-    // created_at is the row's own timestamp, kept on every table for operations.
-    else if (column !== "created_at" && !users.some((names) => names.has(column))) unused.add(`${table}.${column}`);
+    // created_at is the row's own timestamp, kept on every table for operations (service_prices uses updated_at instead).
+    else if (column !== "created_at" && !(table === "service_prices" && column === "updated_at") && !users.some((names) => names.has(column))) unused.add(`${table}.${column}`);
   }
   assert.deepEqual([...unused], [], "drop it with a migration in the same change");
 });
@@ -154,6 +265,51 @@ const COMPOSE = "docker-compose.yml";
 const DEPLOYMENT = [COMPOSE, "deploy/Caddyfile"].filter((file) => existsSync(path.join(ROOT, file)));
 const tracked = (pattern: string) => execFileSync("git", ["ls-files", "--", pattern], { cwd: ROOT, encoding: "utf8" }).split("\n").filter(Boolean);
 
+test("dynamic feature valves are read only through backend/config.ts, and schedules evaluate collectionEnabled lazily", () => {
+  const valves = ["COLLECT_ENABLED", "MODEL_CALLS_ENABLED", "FEISHU_INTERNAL_ENABLED"] as const;
+  const copies = production().flatMap(({ file, text }) => {
+    if (file === `${BACKEND}/config.ts`) return [];
+    const reads = envReads([{ text }]);
+    return valves.filter((v) => reads.has(v)).map((v) => `${file} reads ${v}`);
+  });
+  assert.deepEqual(copies, [], "请使用 backend/config.ts 的 collectionEnabled() / modelCallsEnabled() / feishuInternalEnabled()");
+  const schedules = readFileSync(path.join(ROOT, "apps/worker/src/schedules.ts"), "utf8");
+  assert.deepEqual(
+    topLevelCalls(schedules, "collectionEnabled"),
+    [],
+    "apps/worker/src/schedules.ts must evaluate collectionEnabled() inside when: callbacks, not at module load",
+  );
+});
+
+test("single-source server primitives are not duplicated across backend and API", () => {
+  const apiFiles = [...sources("apps/api/src"), ...modules().filter(({ file }) => /^modules\/[^/]+\/api\//.test(file))];
+  const rawEtag = apiFiles.flatMap(({ file, text }) =>
+    stripComments(text).split("\n").flatMap((line, i) =>
+      /headers\[\s*["']if-none-match["']\s*\]/i.test(line) && !/\betagMatches\s*\(/.test(line) ? [`${file}:${i + 1}`] : []));
+  assert.deepEqual(rawEtag, [], "compare If-None-Match with etagMatches() from apps/api/src/http/respond.ts");
+
+  const rawIp = apiFiles.filter(({ file, text }) =>
+    file !== "apps/api/src/http/respond.ts" && /\b(?:req|request)\.ip\b/.test(stripComments(text))).map(({ file }) => file);
+  assert.deepEqual(rawIp, [], "read client IP through clientIp() from apps/api/src/http/respond.ts");
+
+  const serverCode = [...sources(BACKEND), ...sources("apps/api/src"), ...sources("apps/worker/src"), ...modules()];
+  const quotedSql = serverCode.filter(({ file, text }) =>
+    file !== `${BACKEND}/content/posts.ts` && /->'quoted'->>'tweetId'|substring\([^)]*->'quoted'->>'url'/i.test(stripComments(text))).map(({ file }) => file);
+  assert.deepEqual(quotedSql, [], "use quotedTweetIdSql() from content/posts.ts");
+
+  const sourceNameRegex = serverCode.filter(({ file, text }) =>
+    file !== `${BACKEND}/publication/rules.ts` && /（\[\^（）\]\*）|\^X\[:：\]/.test(stripComments(text))).map(({ file }) => file);
+  assert.deepEqual(sourceNameRegex, [], "use publicSourceName / publicSourceNameSql from publication/rules.ts");
+
+  const jinaUrl = serverCode.filter(({ file, text }) =>
+    file !== `${BACKEND}/providers/jina.ts` && /r\.jina\.ai/i.test(stripComments(text))).map(({ file }) => file);
+  assert.deepEqual(jinaUrl, [], "reference Jina Reader through providers/jina.ts (JINA_PREFIX / fetchViaJina)");
+
+  const screenshotDir = serverCode.filter(({ file, text }) =>
+    file !== `${BACKEND}/operations/feedback.ts` && /["'`]feedback-screenshots["'`]/.test(stripComments(text))).map(({ file }) => file);
+  assert.deepEqual(screenshotDir, [], "use FEEDBACK_SCREENSHOTS_DIR from operations/feedback.ts");
+});
+
 test("every environment variable the code reads is listed in a template, and every listed one is read", () => {
   const listed = new Set(tracked("*.env.example").flatMap((file) => assigned(file, /^#?\s*([A-Z][A-Z0-9_]+)=/gm)));
   const preset = new Set([
@@ -175,7 +331,7 @@ test("every environment variable the code reads is listed in a template, and eve
 const convertsBeijingTime = (line: string) =>
   /-3 ?\* ?(?:3_?600|60 ?\* ?60)/.test(line)
   || (line.includes("-03:00") && line.includes("${"))
-  || /(?:timeZone:|AT TIME ZONE) ?["']America\/Sao_Paulo/.test(line);
+  || /(?:timeZone:|tz:|AT TIME ZONE) ?["']America\/Sao_Paulo/.test(line);
 const CONVERTS_BEIJING_TIME: Record<string, string> = {
   "packages/contracts/src/time.ts": "the conversions themselves",
   "packages/backend/src/editorial/analyze.ts": "the score input keeps the form its prompt was tuned on (whole seconds without .000)",
@@ -198,7 +354,8 @@ test("Beijing time is converted only in contracts/time.ts", () => {
 // A module can use the engine, but it does not reach into another module; the site composes capabilities.
 test("modules do not import other modules", () => {
   const installed = existsSync(path.join(ROOT, "modules")) ? readdirSync(path.join(ROOT, "modules"), { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name) : [];
-  const found = violations(modules(), (file, spec) => {
+  const implementations = sources("modules", /\.(?:tsx?|m?js)$/).filter(({ file }) => !/\/tests?\/|\.test\./.test(file));
+  const found = violations(implementations, (file, spec) => {
     const owner = file.split("/")[1];
     if (spec.startsWith(".")) {
       const target = path.posix.join(path.posix.dirname(file), spec).split("/");
@@ -213,10 +370,17 @@ test("modules do not import other modules", () => {
 // The web's own code: the app, the modules' pages, and the site's pages and drawings, stylesheets included.
 // Each line is read without its comments: a word in a comment is neither a class nor a call.
 const WEB_CODE = /\.(?:tsx?|css)$/;
-const webLines = () => [...sources("apps/web/app", WEB_CODE), ...moduleWeb(WEB_CODE), ...sources("site", WEB_CODE)].flatMap(({ file, text }) =>
+const webSources = (kind = WEB_CODE) => [...sources("apps/web/app", kind), ...moduleWeb(kind), ...sources("site", kind)];
+const webLines = () => webSources().flatMap(({ file, text }) =>
   text.split("\n")
     .map((line, i) => ({ file, at: `${file}:${i + 1}`, line: line.replace(/\/\*.*?\*\//g, "").replace(/(^|\s)\/\/.*$/, "") }))
     .filter(({ line }) => !/^\s*(\/\/|\/\*|\*)/.test(line)));
+
+test("navigation visibility is defined in shell/nav.ts", () => {
+  const outside = webLines().filter(({ file, line }) => file !== "apps/web/app/components/shell/nav.ts"
+    && /\b(?:NAV\.hidden|inNav\s*\()/.test(line)).map(({ at }) => at);
+  assert.deepEqual(outside, [], "请从 shell/nav.ts 引用导航项的可见状态，需要新的入口时在那里按站点设置定义一次");
+});
 
 // Corners come from the radius scale in app.css (mark 5, control 8, tile 10, card 12, panel 14, sheet 16
 // pixels) or are pills (full); none takes a corner away. Before the scale, 77 hand-written radii in 12
@@ -244,6 +408,12 @@ test("the clipboard is written only through lib/clipboard.ts", () => {
     .filter(({ file, line }) => file !== "apps/web/app/lib/clipboard.ts" && /navigator\.clipboard|execCommand\(\s*["']copy/.test(line))
     .map(({ at }) => at);
   assert.deepEqual(found, [], "copy with copyText from lib/clipboard.ts");
+});
+
+test("components use React's layout effect directly", () => {
+  const environmentChoice = /typeof\s+window\s*[!=]==?\s*["']undefined["']\s*\?\s*(?:(?:[\w.]+|\(\s*\)\s*=>\s*\{\s*\})\s*:\s*)?(?:React\.)?useLayoutEffect\b/;
+  const copies = webSources(/\.tsx?$/).filter(({ text }) => environmentChoice.test(text));
+  assert.deepEqual(copies.map(({ file }) => file), [], "直接使用 React 的 useLayoutEffect，服务端渲染会跳过它");
 });
 
 // Scripts read the reader's reduced-motion preference through apps/web/app/lib/motion.ts (reducedMotion,
@@ -285,8 +455,80 @@ test("admin page loaders use adminPageGet and GRAY_HEADERS", async () => {
   }
 });
 
-// Animations use Presence.tsx (CSS keyframes) or the Web Animations API, not a runtime animation library.
+// Animations use Presence.tsx (CSS transitions), CSS keyframes or the Web Animations API, not a runtime animation library.
 test("web code does not import motion or framer-motion", () => {
   const found = violations([...sources("apps/web"), ...moduleWeb(), ...sources("site")], (_file, spec) => /^(?:motion|framer-motion)(?:$|\/)/.test(spec));
   assert.deepEqual(found, [], "animate with Presence.tsx, CSS keyframes or the Web Animations API instead of motion");
+});
+
+test("web font sizes use the design scale", () => {
+  assertNoViolations(fontSizeViolations());
+});
+
+// One motion language (app.css, "Motion"): curves and lengths come from its tokens, animation classes exist,
+// smooth scrolling respects reduced motion. Written by hand it had drifted into a dozen curves and timings.
+test("web motion uses the site's curves and lengths", () => {
+  assertNoViolations(motionViolations());
+});
+
+test("lib/motion.ts repeats app.css's motion tokens for scripts", async () => {
+  const { MOTION } = await import("../apps/web/app/lib/motion.ts");
+  assert.deepEqual({ ...MOTION }, cssMotionTokens(), "change the length or curve in app.css and lib/motion.ts together");
+});
+
+// The English edition (/en/…): reader-facing text is written in both languages where it is used, so a page
+// never shows Chinese to an English reader or loses its English when the Chinese is edited (lib/i18n.ts).
+// Pages without an English edition are listed in web-text.ts CHINESE_ONLY with the reason.
+test("reader-facing web text has its English beside it", () => {
+  assertNoViolations(webTextViolations());
+});
+
+test("site links keep the page's language", () => {
+  assertNoViolations(routerLinkViolations());
+});
+
+test("web browser storage goes through lib/browser-storage.ts and filters cross-tab storage events", () => {
+  const directStorageAllowed = new Set([
+    "apps/web/app/lib/browser-storage.ts",
+    "apps/web/app/lib/local-state.ts", // inline APPEARANCE_BOOT_SCRIPT executed before module boot
+    "apps/web/app/lib/render-recovery.ts", // early crash-recovery boot path
+  ]);
+  const direct = webSources(/\.tsx?$/)
+    .filter(({ file, text }) => !directStorageAllowed.has(file) && /\b(?:localStorage|sessionStorage)\b/.test(stripComments(text)))
+    .map(({ file }) => file);
+  assert.deepEqual(direct, [], "read and write browser storage through apps/web/app/lib/browser-storage.ts");
+
+  const unfiltered = webSources(/\.tsx?$/)
+    .filter(({ text }) => {
+      const clean = stripComments(text);
+      return /addEventListener\(\s*["']storage["']/.test(clean) && !/\bisLocalStorageEvent\b/.test(clean);
+    })
+    .map(({ file }) => file);
+  assert.deepEqual(unfiltered, [], "guard window storage listeners with isLocalStorageEvent() from lib/browser-storage.ts");
+});
+
+test("public web loaders use loadOr404, meta titles use titled/pageMeta, and touch targets keep 44px on coarse pointers", () => {
+  const apiGetAllowed = new Set([
+    "apps/web/app/entry.server.tsx", // fire-and-forget SSR status report
+    "apps/web/app/lib/api.server.ts", // definition itself
+    "apps/web/app/features/item/page.server.ts", // optional followups probe (.catch(() => null))
+    "apps/web/app/routes/about.tsx", // optional contact/stats probes
+    "apps/web/app/routes/admin-login.tsx", // login options probe
+    "apps/web/app/routes/agent.tsx", // optional health badge probe
+  ]);
+  const bareApiGet = [...sources("apps/web/app", /\.tsx?$/), ...moduleWeb(/\.tsx?$/)]
+    .filter(({ file, text }) => !apiGetAllowed.has(file) && /\bapiGet\s*(?:<[^>]+>)?\s*\(/.test(stripComments(text)))
+    .map(({ file }) => file);
+  assert.deepEqual(bareApiGet, [], "use loadOr404 / grayGet / adminPageGet in page loaders so 404/503 responses keep proper status");
+
+  const siteSuffix = new RegExp(`·\\s*${SITE.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`);
+  const hardcodedTitle = [...sources("apps/web/app", /\.tsx?$/), ...moduleWeb(/\.tsx?$/)]
+    .filter(({ text }) => siteSuffix.test(stripComments(text)))
+    .map(({ file }) => file);
+  assert.deepEqual(hardcodedTitle, [], "use pageMeta() or titled() from lib/seo.ts instead of hardcoding the site title suffix");
+
+  const controls = readFileSync(path.join(ROOT, "apps/web/app/components/ui/Controls.tsx"), "utf8");
+  const filterSearch = readFileSync(path.join(ROOT, "apps/web/app/components/ui/FilterSearch.tsx"), "utf8");
+  assert.ok(controls.includes("touch:h-11"), "Controls.tsx must keep 44px touch targets on coarse pointers");
+  assert.ok(filterSearch.includes("touch:h-11"), "FilterSearch.tsx must keep 44px touch targets on coarse pointers");
 });

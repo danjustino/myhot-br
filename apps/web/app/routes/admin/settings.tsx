@@ -22,16 +22,16 @@ function DailyScheduleCard({ schedule }: { schedule: AdminSettings["dailySchedul
   const changed = first !== schedule.first || list.join(",") !== schedule.refresh.join(",");
   return (
     <Card title="Horários do resumo diário">
-      <div className="space-y-4 text-[13.5px]">
+      <div className="space-y-4 text-ui-label-lg">
         <label className="block">
           <span className="font-medium text-ink">Primeiro resumo do dia</span>
           <Input type="time" value={first} onChange={(e) => setFirst(e.target.value)} className="mt-1.5 w-32" />
-          <span className="mt-1 block text-[12.5px] text-ink-4">Cobre as 24 horas até este horário (Brasília).</span>
+          <span className="mt-1 block text-ui-caption-lg text-ink-4">Cobre as 24 horas até este horário (Brasília).</span>
         </label>
         <label className="block">
           <span className="font-medium text-ink">Atualizações ao longo do dia</span>
           <Input value={refresh} onChange={(e) => setRefresh(e.target.value)} placeholder="12:00, 18:00, 22:00" className="mt-1.5 w-full" />
-          <span className="mt-1 block text-[12.5px] text-ink-4">Em cada horário, o resumo do dia é refeito incluindo o que saiu até ali. Separe por vírgula; deixe vazio para não atualizar.</span>
+          <span className="mt-1 block text-ui-caption-lg text-ink-4">Em cada horário, o resumo do dia é refeito incluindo o que saiu até ali. Separe por vírgula; deixe vazio para não atualizar.</span>
         </label>
         <Button
           size="sm"
@@ -53,7 +53,7 @@ function BudgetRow({ b }: { b: AdminSettings["budgets"][number] }) {
   const changed = v.perMinute !== b.per_minute || v.perHour !== b.per_hour || v.perDay !== b.per_day;
   return (
     <tr className="border-b border-line/70 last:border-0">
-      <td className="px-3 py-2 font-mono text-[12.5px]">{b.service}</td>
+      <td className="px-3 py-2 font-mono text-ui-caption-lg">{b.service}</td>
       {(["perMinute", "perHour", "perDay"] as const).map((k) => (
         <td key={k} className="px-3 py-2">
           <Input type="number" min={0} className="!w-24 !py-1 text-right" value={v[k]} onChange={(e) => setV({ ...v, [k]: Number(e.target.value) })} />
@@ -105,7 +105,7 @@ export default function SettingsAdmin({ loaderData: s }: Route.ComponentProps) {
             rows={s.targets}
             rowKey={(t) => t.key}
             columns={[
-              { key: "k", label: "Destino", render: (t) => <div><div className="font-medium text-ink">{t.note ?? t.key}</div><div className="font-mono text-[11.5px] text-ink-4">{t.key} · {t.config_ref}</div></div> },
+              { key: "k", label: "Destino", render: (t) => <div><div className="font-medium text-ink">{t.note ?? t.key}</div><div className="font-mono text-ui-caption-md text-ink-4">{t.key} · {t.config_ref}</div></div> },
               { key: "e", label: "Status", render: (t) => (t.enabled ? <Badge tone="ok">Ativo desde {bj(t.enabled_at)}</Badge> : <Badge>Desativado</Badge>) },
               { key: "d", label: "Envios em 7 dias", align: "right", render: (t) => num(t.deliveries_7d) },
               { key: "a", label: "", align: "right", render: (t) => <TargetToggle t={t} /> },
@@ -116,9 +116,9 @@ export default function SettingsAdmin({ loaderData: s }: Route.ComponentProps) {
       </div>
       <Card className="mt-5" title="Limites de requisições pagas" right={<span>Usado: última 1 hora / últimas 24 horas</span>} pad={false}>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[640px] text-[13px]">
+          <table className="w-full min-w-[640px] text-ui-label">
             <thead>
-              <tr className="border-b border-line text-left text-[12px] text-ink-3">
+              <tr className="border-b border-line text-left text-ui-caption text-ink-3">
                 <th className="px-3 py-2 font-medium">Serviço</th>
                 <th className="px-3 py-2 font-medium">Por minuto</th>
                 <th className="px-3 py-2 font-medium">Por hora</th>

@@ -5,13 +5,15 @@
 //   node scripts/eval-extract.ts run --pages <same samples> --out after.json
 //   node scripts/eval-extract.ts diff before.json after.json
 // URL lines may append a tab and PageRules JSON. No database, model calls or rendered-page fallback.
-import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { load } from "cheerio";
-import { readable, type PageRules } from "@aihot/backend/content/extract";
+import { stableJson } from "@aihot/contracts/sync";
+import { readable, type PageRules } from "@aihot/backend/content/readable";
 import { guardedFetch, languageHeaders } from "@aihot/backend/lib/http-fetch";
+import { sha256 } from "@aihot/backend/lib/ids";
+import { collapseWhitespace } from "@aihot/backend/lib/text";
 
 interface SavedPage {
   id: string;
@@ -43,8 +45,7 @@ interface Result {
   error?: string;
 }
 
-const normalize = (text: string) => text.replace(/\s+/g, " ").trim();
-const json = (value: unknown) => JSON.stringify(value);
+const normalize = collapseWhitespace;
 const readJson = <T>(file: string): T => JSON.parse(readFileSync(file, "utf8"));
 const writeJson = (file: string, value: unknown) => {
   mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
@@ -58,7 +59,7 @@ async function save(urls: string, out: string) {
     const [address, settings] = line.split("\t");
     const url = new URL(address.trim()).href;
     const rules: PageRules = settings ? JSON.parse(settings) : {};
-    const id = createHash("sha256").update(url + "\n" + json(rules)).digest("hex");
+    const id = sha256(url + "\n" + stableJson(rules));
     if (pages.some(page => page.id === id)) continue;
     const page: SavedPage = { id, url, rules, fetchedAt: new Date().toISOString(), status: null };
     const target = new URL(url);
@@ -94,7 +95,8 @@ function run(pages: string, out: string) {
     if (!page.html) continue;
     // A page that makes extraction throw fails that article in production too: record it as this page's result.
     let extracted: ReturnType<typeof readable> = null, error: string | undefined;
-    try { extracted = readable(readFileSync(path.join(pages, page.html), "utf8"), page.fetchedUrl!, page.rules); }
+    const html = readFileSync(path.join(pages, page.html), "utf8");
+    try { extracted = readable(html, page.fetchedUrl!, page.rules); }
     catch (thrown) { error = String(thrown); }
     let body: Body | null = null;
     if (extracted) {
@@ -125,9 +127,12 @@ function run(pages: string, out: string) {
 // Counts preserve repeated paragraphs and repeated media: losing one copy is still a change.
 function added<T>(before: T[], after: T[]): T[] {
   const remaining = new Map<string, number>();
-  for (const item of before) remaining.set(json(item), (remaining.get(json(item)) ?? 0) + 1);
+  for (const item of before) {
+    const key = stableJson(item);
+    remaining.set(key, (remaining.get(key) ?? 0) + 1);
+  }
   return after.filter(item => {
-    const key = json(item), count = remaining.get(key) ?? 0;
+    const key = stableJson(item), count = remaining.get(key) ?? 0;
     if (count) { remaining.set(key, count - 1); return false; }
     return true;
   });
@@ -153,10 +158,10 @@ function diff(a: string, b: string) {
     const x = first.body, y = second.body;
     if (!x || !y) unreadable++;
     if (first.error !== second.error) lines.push(`- erro na extração: ${second.url}: ${first.error ?? "nenhum"} → ${second.error ?? "nenhum"}`);
-    if (json(x) === json(y)) { if (first.error === second.error) unchanged++; continue; }
+    if (stableJson(x) === stableJson(y)) { if (first.error === second.error) unchanged++; continue; }
     const textChanged = x?.text !== y?.text;
     const media = (body: Body | null) => body && [body.images, body.captions, body.videos, body.cover];
-    const mediaChanged = json(media(x)) !== json(media(y));
+    const mediaChanged = stableJson(media(x)) !== stableJson(media(y));
     if (textChanged) words++;
     else if (mediaChanged) mediaOnly++;
     else layout++;
@@ -170,11 +175,11 @@ function diff(a: string, b: string) {
     lines.push(`- ${first.url}`, `  - ${textChanged ? "texto mudou" : mediaChanged ? "só a mídia mudou" : "só o layout mudou"}; caracteres do texto ${xChars} → ${yChars} (${yChars - xChars >= 0 ? "+" : ""}${yChars - xChars})`);
     if (!x || !y) lines.push(`  - extração do texto: ${x ? "ok" : "não extraído"} → ${y ? "ok" : "não extraído"}`);
     changes("parágrafo", x?.paragraphs ?? [], y?.paragraphs ?? [], clip);
-    changes("imagem", x?.images ?? [], y?.images ?? [], url => url);
-    changes("vídeo", videoSources(x), videoSources(y), url => url);
-    if (json(x?.captions) !== json(y?.captions)) changes("legenda", x?.captions ?? [], y?.captions ?? [], caption => `${clip(caption.text)}${caption.media.length ? ` (${caption.media.join(", ")})` : ""}`);
-    if (json(x?.videos) !== json(y?.videos) && !removedVideos.length && !added(videoSources(x), videoSources(y)).length) lines.push("  - ordem ou capa dos vídeos mudou");
-    if (json(x?.cover) !== json(y?.cover)) lines.push(`  - capa: ${json(x?.cover ?? null)} → ${json(y?.cover ?? null)}`);
+    changes("Imagem", x?.images ?? [], y?.images ?? [], url => url);
+    changes("PC gaming", videoSources(x), videoSources(y), url => url);
+    if (stableJson(x?.captions) !== stableJson(y?.captions)) changes("legenda", x?.captions ?? [], y?.captions ?? [], caption => `${clip(caption.text)}${caption.media.length ? `（${caption.media.join(", ")}）` : ""}`);
+    if (stableJson(x?.videos) !== stableJson(y?.videos) && !removedVideos.length && !added(videoSources(x), videoSources(y)).length) lines.push("  - ordem ou capa dos vídeos mudou");
+    if (stableJson(x?.cover) !== stableJson(y?.cover)) lines.push(`  - capa: ${stableJson(x?.cover ?? null)} → ${stableJson(y?.cover ?? null)}`);
   }
   lines.push("", `Resumo: ${unchanged} sem mudança; ${layout} só no layout; ${words} com texto mudado; ${mediaOnly} só na mídia; ${lostImages} perderam imagens; ${lostVideos} perderam vídeos.`,
     `Amostras: ${after.filter(page => !old.has(page.id)).length} novas; ${before.filter(page => !next.has(page.id)).length} removidas; ${unreadable} sem texto extraído em alguma das rodadas.`);

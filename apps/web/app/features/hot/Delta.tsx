@@ -1,14 +1,16 @@
 import type { HotEntryView } from "@aihot/contracts/site";
+import { useT } from "../../lib/i18n";
 
 /** Change against six hours before the ranking: up in the hot tone, down quiet, new stories marked new, none while sources are behind. */
 export function Delta({ trend, pct, className = "" }: { trend: HotEntryView["trend"]; pct: number | null; className?: string }) {
-  const base = `inline-flex h-[22px] shrink-0 items-center gap-0.5 rounded-full px-2 text-[11.5px] font-medium tabular-nums ${className}`;
-  if (trend === "unknown") return <span className={`${base} bg-well text-ink-4`} title="A coleta de algumas fontes está atrasada; por enquanto não comparamos com 6 horas atrás">Sem comparação</span>;
-  if (trend === "new" || pct === null) return <span className={`${base} bg-accent-soft text-accent`}>Novo no ranking</span>;
-  if (trend === "flat") return <span className={`${base} bg-well text-ink-4`} title="Em relação a 6 horas atrás">Estável</span>;
+  const t = useT();
+  const base = `inline-flex h-[22px] shrink-0 items-center gap-0.5 rounded-full px-2 text-ui-caption-md font-medium tabular-nums ${className}`;
+  if (trend === "unknown") return <span className={`${base} bg-well text-ink-4`} title={t("Algumas fontes estão atrasadas; por enquanto não comparamos com 6 horas atrás", "Some sources are delayed, so the 6-hour change isn't shown right now")}>{t("Sem comparação", "Not comparable")}</span>;
+  if (trend === "new" || pct === null) return <span className={`${base} bg-accent-soft text-accent`}>{t("Novo no ranking", "New")}</span>;
+  if (trend === "flat") return <span className={`${base} bg-well text-ink-4`} title={t("Em relação a 6 horas atrás", "Compared with 6 hours ago")}>{t("Estável", "Steady")}</span>;
   const up = trend === "up";
   return (
-    <span className={`${base} ${up ? "bg-hot-soft text-hot" : "bg-well text-ink-4"}`} title="Em relação a 6 horas atrás">
+    <span className={`${base} ${up ? "bg-hot-soft text-hot" : "bg-well text-ink-4"}`} title={t("Em relação a 6 horas atrás", "Compared with 6 hours ago")}>
       {up ? "↑" : "↓"} {Math.abs(Math.round(pct))}%
     </span>
   );

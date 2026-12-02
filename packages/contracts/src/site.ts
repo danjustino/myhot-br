@@ -2,9 +2,10 @@
 // but it is served from the same public read layer as v1, RSS and MCP.
 import type { MentionTarget } from "./mentions.ts";
 import type { CategoryKey, ChannelKey } from "./taxonomy.ts";
-import { isoWeekRange, monthDay } from "./time.ts";
 
 export interface SourceRef {
+  /** Stable canonical source id (`sources.id`); optional for legacy/unbacked citations. */
+  id?: string;
   /** The name readers see (publication/rules.ts publicSourceName), as is every source name here. */
   name: string;
 }
@@ -58,6 +59,8 @@ export interface XPostView {
 export interface StoryRef {
   publicId: string;
   title: string;
+  /** The event page stands in search (sourceCount >= STORY_INDEX_MIN_SOURCES). */
+  indexable?: boolean;
 }
 
 /** What every site answer about an article carries; a card and a page each add the X post in their own form. */
@@ -86,8 +89,8 @@ export interface FeedItemSummary extends Pick<ItemSummary, "id" | "title" | "sum
     quoted: Omit<NonNullable<XPostView["quoted"]>, "url"> | null;
   }) | null;
   /**
-   * A selected report whose fact is represented by another report (Todas as notícias and search): that report,
-   * so the card can say "Mesmo fato; nos Destaques está «…»" instead of claiming a seat of its own.
+   * A selected report whose fact is represented by another report (全部动态 and search): that report,
+   * so the card can say "同一件事，精选收录的是《…》" instead of claiming a seat of its own.
    */
   sameEvent?: { id: string; title: string } | null;
 }
@@ -140,6 +143,8 @@ export interface TimelineResponse {
 export interface PoolResponse {
   filters: TimelineFilters & { q: string | null; tab: "time" | "relevance" };
   items: FeedItemSummary[];
+  /** Of the items' tags, each that is a topic's own, with that topic's slug. */
+  tagTopics?: Record<string, string>;
   page: number;
   pageCount: number;
   total: number;
@@ -160,7 +165,7 @@ export interface OutlineEntry {
 export interface SiteItemDetail extends ItemSummary {
   /** The post with all its media; its text is the body, and the post it quotes is set as that body is. */
   x: (Omit<XPostView, "text" | "translation" | "quoted"> & { quoted: QuotedPostView | null }) | null;
-  /** Selected, but its fact's seat is held by this report: marked "mesmo fato", without a reason of its own. */
+  /** Selected, but its fact's seat is held by this report: marked 同事件, without a reason of its own. */
   sameEvent?: { id: string; title: string } | null;
   readingMode: "full" | "summary-only";
   author: string | null;
@@ -185,7 +190,7 @@ export interface SiteItemDetail extends ItemSummary {
   mentions: MentionTarget[];
 }
 
-/** A fact's public reports under the list's filters: what "Mais N veículos também noticiaram" opens. */
+/** A fact's public reports under the list's filters: what "另外 N 家也报道了" opens. */
 export interface GroupReport {
   id: string;
   title: string;
@@ -205,6 +210,7 @@ export interface GroupReportsResponse {
 export const HOT_FACE_LIMIT = 6;
 
 export interface HotParticipant {
+  sourceId?: string;
   name: string;
   kind: "editorial" | "signal";
   /** Only visible faces carry images: the source's icon or its latest collected X avatar (proxied). */
@@ -264,11 +270,12 @@ export interface StoryFactView {
 }
 
 /**
- * An event page stands for its reports in search once it gathers this many public reports (reportCount):
- * with fewer it only repeats its one report's page, so it is noindex and neither the sitemap nor change
- * notifications list it; with as many, its reports' own pages leave Google to it (2026-11-09).
+ * An event page stands for its reports in search once at least this many distinct public editorial sources
+ * cover it (sourceCount): single-source clusters only repeat that source's own pages, so the event page is
+ * noindex and neither the sitemap nor change notifications list it; with multiple sources, its reports' own
+ * pages leave Google to the event page (2026-11-20; previously 2 reports regardless of source).
  */
-export const STORY_INDEX_MIN_REPORTS = 2;
+export const STORY_INDEX_MIN_SOURCES = 2;
 
 export interface StoryDetail {
   publicId: string;
@@ -283,7 +290,7 @@ export interface StoryDetail {
   /** The story's own factual summary, when it has one. */
   summary: string | null;
   /** Without a digest or summary: the summary of the report the story started from. */
-  excerpt: { text: string; sourceName: string } | null;
+  excerpt: { itemId?: string; text: string; sourceId?: string; sourceName: string } | null;
   latest: string | null;
   /** The current public report supplying latest; never inferred from an independently generated digest. */
   latestReport: { id: string } | null;
@@ -305,95 +312,6 @@ export interface StoryDetail {
   mentions: MentionTarget[];
 }
 
-// Reports (daily / weekly / monthly)
-
-export type ReportKind = "daily" | "weekly" | "monthly";
-
-/** What each kind of report is called. */
-export const REPORT_NAMES: Record<ReportKind, string> = { daily: "Resumo diário", weekly: "Resumo semanal", monthly: "Resumo mensal" };
-
-/** An issue's date as readers write and search it: "17 de outubro", "12 a 18 de outubro" (or "28 de setembro a 4 de outubro"), "outubro de 2026". */
-export function reportDateLabel(kind: ReportKind, key: string): string {
-  if (kind === "daily") return monthDay(key);
-  if (kind === "monthly") return `${["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"][Number(key.slice(5, 7)) - 1]} de ${key.slice(0, 4)}`;
-  const { start, end } = isoWeekRange(key)!;
-  return start.slice(5, 7) === end.slice(5, 7) ? `${Number(start.slice(8, 10))}–${monthDay(end)}` : `${monthDay(start)} – ${monthDay(end)}`;
-}
-
-export interface ReportCitation {
-  itemId: string | null;
-  title: string;
-  summary: string | null;
-  sourceName: string;
-  sourceUrl: string;
-  sourceIconUrl: string | null;
-  sourceIconSrcSet?: string;
-  firstParty: boolean;
-  /** When the cited report was published, if it is still in the database. */
-  publishedAt: string | null;
-  /** False once the item was withdrawn; the citation then shows as removed. */
-  available: boolean;
-  /** A daily entry: other sources that reported the event by the issue's cutoff. */
-  otherSources?: number;
-  /** That event's page (publicId). */
-  storyId?: string;
-  /** A daily entry's other developments of the event, or reports of the launch merged into it: the first few it lists (titles only). */
-  related?: ReportCitation[];
-  /** A daily entry whose event an earlier daily covered: that issue's date. */
-  followUp?: string;
-}
-
-export interface ReportDetail {
-  kind: ReportKind;
-  key: string;
-  /** The issue's place among the existing issues of its kind, oldest first ("edição N"). */
-  issueNumber: number;
-  title: string;
-  generatedAt: string;
-  lead: { title: string; leadParagraph: string } | null;
-  /** The still-public item the front page leads with (its headline links there). */
-  leadItemId: string | null;
-  overview: string | null;
-  highlights: ReportCitation[];
-  /** As edited: daily categories, weekly and monthly themes. */
-  sections: Array<{ label: string; summary: string | null; items: ReportCitation[] }>;
-  flashes: ReportCitation[];
-  /**
-   * The front page's picture: from the lead item (a daily's lead, a weekly or monthly's first highlight),
-   * else from another public report of that event. Captioned with the story when it is not the lead's own.
-   */
-  cover: { url: string; srcSet?: string; width: number | null; height: number | null; caption: string | null } | null;
-  metrics: Record<string, number>;
-  readingMinutes: number;
-  prev: string | null;
-  next: string | null;
-  /** The pages its paragraphs and summaries name (mentions.ts). */
-  mentions: MentionTarget[];
-}
-
-export interface ReportIndexEntry {
-  key: string;
-  issueNumber: number;
-  title: string | null;
-  count: number;
-}
-
-export interface ReportIndexResponse {
-  kind: ReportKind;
-  items: ReportIndexEntry[];
-}
-
-/** The latest report page: its archive selector and the report in one request. */
-export interface ReportLatestPage {
-  index: ReportNavigationEntry[];
-  report: ReportDetail | null;
-}
-
-/** A report's archive selector, or one month of the daily archive. */
-export interface ReportNavigationResponse {
-  items: ReportNavigationEntry[];
-}
-
 /** Site-wide facts for the web shell: the changelog red-dot anchor. */
 export interface SiteMeta {
   changelogVersion: string;
@@ -401,6 +319,8 @@ export interface SiteMeta {
 
 /** One entry of the site's changelog (site/changelog.json), newest first. */
 export interface ChangelogRelease {
+  /** Stable canonical release id (e.g. "2026-11-15-1757"). */
+  id?: string;
   date: string;
   time: string;
   kind: "Novidade" | "Melhoria" | "Aviso" | "Desativado";
@@ -437,17 +357,17 @@ export interface SiteStats {
   items: number;
   selected: number;
   dailies: number;
-  /** The last 24 hours: items found (heat-only sources included), and items that made Destaques (by their place on the timeline). */
+  /** The last 24 hours: items found (heat-only sources included), and items that made 精选 (by their place on the timeline). */
   day: { collected: number; selected: number };
   /** Enabled sources in a daily shuffle, for the about page's river: one line per source. */
   sampleSources: Array<{ name: string; kind: string; heatOnly: boolean }>;
-  /** The latest Destaques, newest first. */
+  /** The latest 精选, newest first. */
   latest: Array<{ id: string; title: string; source: string }>;
 }
 
 export interface StoryFollowup {
   factId: string;
-  representative: { id: string; title: string; source: { name: string }; timelineAt: string };
+  representative: { id: string; title: string; source: SourceRef; timelineAt: string };
 }
 export interface StoryFollowupsResponse { items: StoryFollowup[]; more: boolean }
 
@@ -458,10 +378,10 @@ export interface StoryFollowupsResponse { items: StoryFollowup[]; more: boolean 
 export interface ItemAvailability {
   status: "public" | "summary-only" | "unavailable";
   sourceName?: string;
+  /** The current public title and summary in the requested language. */
+  title?: string;
+  summary?: string | null;
 }
-
-/** An issue in the archive and the calendar, numbered in its whole series; closed daily months omit their titles. */
-export interface ReportNavigationEntry { key: string; issueNumber: number; title?: string | null; count?: number }
 
 // Topics
 
@@ -501,7 +421,7 @@ export interface TopicSummary extends TopicLink {
   /** Enough content to be listed and indexed. */
   indexable: boolean;
   /** The newest selected report. */
-  latest: { title: string; at: string } | null;
+  latest: { id?: string; title: string; at: string } | null;
 }
 
 export interface TopicsResponse {
@@ -520,6 +440,8 @@ export interface TopicPage {
   /** The site's modules' parts of the page, under their names; each module's web part draws its own. */
   modules: Record<string, unknown>;
   items: FeedItemSummary[];
+  /** Of the items' tags, each that is a topic's own, with that topic's slug. */
+  tagTopics?: Record<string, string>;
   page: number;
   pageCount: number;
   pageSize: number;

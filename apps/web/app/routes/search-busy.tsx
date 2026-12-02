@@ -1,14 +1,17 @@
-import { useEffect, useState } from "react";
-import { Link, useLocation } from "react-router";
+import { useEffect, useRef, useState } from "react";
+import { useLocation } from "react-router";
 import { RingMark } from "@aihot/site/brand/Logo.tsx";
 import { PhoneBar } from "../components/shell/PhoneBar";
 import type { Screen } from "../components/shell/screens";
 import { titled } from "../lib/seo";
+import { Link } from "../lib/link";
+import { localeOf, pagePath, translator, useT } from "../lib/i18n";
 
 export const handle: Screen = { tab: "featured" };
 
-export function meta() {
-  return [{ title: titled("Busca ocupada") }, { name: "robots", content: "noindex, follow" }];
+export function meta({ location }: { location: { pathname: string } }) {
+  const t = translator(localeOf(location.pathname));
+  return [{ title: titled(t("Busca ocupada", "Search is busy")) }, { name: "robots", content: "noindex, follow" }];
 }
 export function headers() {
   return { "Cache-Control": "no-store" };
@@ -20,34 +23,50 @@ const SEARCH_PARAMS = ["q", "tag", "channel", "category", "page", "tab"];
 /** The busy page after an overloaded search: the same search can be tried again after a few seconds. */
 export default function SearchBusy() {
   const { pathname, search } = useLocation();
+  const t = useT();
   const [wait, setWait] = useState(RETRY_AFTER_SECONDS);
+  const mark = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (wait > 0) return;
+    for (const turn of mark.current?.querySelector("g")?.getAnimations() ?? []) {
+      const at = turn.effect?.getComputedTiming().currentIteration ?? 0;
+      turn.effect?.updateTiming({ iterations: at + 1 });
+    }
+  }, [wait]);
   useEffect(() => {
     if (wait <= 0) return;
-    const t = setTimeout(() => setWait((w) => w - 1), 1000);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => setWait((w) => w - 1), 1000);
+    return () => clearTimeout(timer);
   }, [wait]);
   const kept = new URLSearchParams();
   for (const [k, v] of new URLSearchParams(search)) if (SEARCH_PARAMS.includes(k)) kept.append(k, v);
-  const base = pathname.startsWith("/all") ? "/all" : "/";
+  const base = pagePath(pathname).startsWith("/all") ? "/all" : "/";
   const retry = kept.toString() ? `${base}?${kept}` : base;
   const hasSearch = kept.has("q");
-  const button = "inline-flex h-9 items-center rounded-full px-4 text-[13.5px]";
+  const button = "press inline-flex h-11 items-center rounded-full px-4 text-ui-label-lg lg:h-9 touch:h-11";
   return (
     <>
-    <PhoneBar back={{ to: base, label: base === "/all" ? "Tudo" : "Destaques" }} />
-    <div className="mx-auto max-w-sm py-24 text-center" aria-live="polite">
-      <RingMark className="mx-auto mb-5 size-10 text-accent" spinning />
-      <h1 className="text-[20px] font-bold text-ink">A busca está ocupada</h1>
-      <p className="mt-2 text-[14px] leading-relaxed text-ink-3">Muita gente está buscando agora; tente de novo em {RETRY_AFTER_SECONDS} segundos. A navegação pelas listas continua normal.</p>
+    <PhoneBar back={{ to: base, label: base === "/all" ? t("Tudo", "All") : t("Destaques", "Top Picks") }} />
+    <div className="mx-auto max-w-sm py-24 text-center">
+      {/* It turns while the wait runs and, once trying again is possible, finishes its turn and rests. */}
+      <span ref={mark} className="block">
+        <RingMark className="mx-auto mb-5 size-10 text-accent" spinning />
+      </span>
+      <h1 className="text-ui-heading font-bold text-ink">{t("A busca está ocupada", "Search is busy")}</h1>
+      <p aria-live="polite" className="mt-2 text-ui-body-sm leading-relaxed text-ink-3">
+        {wait > 0
+          ? t("Muita gente está buscando agora; espere alguns segundos e tente de novo. A navegação pelas listas continua normal.", "A lot of people are searching right now. Try again in a few seconds—you can still browse the news as usual.")
+          : t("Já dá para buscar de novo.", "You can search again now.")}
+      </p>
       <div className="mt-6 flex flex-wrap justify-center gap-2.5">
         {hasSearch &&
           (wait > 0 ? (
-            <span aria-disabled="true" className={`${button} num cursor-default bg-bg-sunk font-medium text-ink-4`}>Tente de novo em {wait} s</span>
+            <span aria-disabled="true" className={`${button} num cursor-default bg-bg-sunk font-medium text-ink-4`}>{t(`Tente de novo em ${wait} s`, `Try again in ${wait}s`)}</span>
           ) : (
-            <Link to={retry} className={`${button} bg-accent font-medium text-accent-contrast hover:bg-accent-ink`}>Repetir esta busca</Link>
+            <Link to={retry} className={`${button} anim-fade-in bg-accent font-medium text-accent-contrast hover:bg-accent-ink`}>{t("Buscar de novo", "Search again")}</Link>
           ))}
-        <Link to="/all" className={`${button} ${hasSearch ? "border border-line-strong bg-surface text-ink-2 hover:border-ink-4" : "bg-accent font-medium text-accent-contrast hover:bg-accent-ink"}`}>Ver todas as notícias</Link>
-        <Link to="/" className={`${button} border border-line-strong bg-surface text-ink-2 hover:border-ink-4`}>Voltar aos destaques</Link>
+        <Link to="/all" className={`${button} ${hasSearch ? "border border-line-strong bg-surface text-ink-2 hover:border-ink-4" : "bg-accent font-medium text-accent-contrast hover:bg-accent-ink"}`}>{t("Ver todas as notícias", `Browse all news`)}</Link>
+        <Link to="/" className={`${button} border border-line-strong bg-surface text-ink-2 hover:border-ink-4`}>{t("Voltar aos destaques", "Back to Top Picks")}</Link>
       </div>
     </div>
     </>

@@ -1,92 +1,121 @@
+import { namesEn } from "@aihot/contracts/i18n";
 import { useLoaderData } from "react-router";
 import { SITE, subjectAfter, withSubject } from "@aihot/site";
+import { ENGLISH } from "@aihot/contracts/english";
+import { TOPIC_GROUP_EN } from "@aihot/industry/english";
+import { topicDefinition, topicName } from "@aihot/contracts/taxonomy";
 import type { Route } from "./+types/topics";
-import type { TopicSummary, TopicsResponse } from "@aihot/contracts/site";
-import { apiGet, cachedPage } from "../lib/api.server";
+import type { TopicGroup, TopicSummary, TopicsResponse } from "@aihot/contracts/site";
+import { cachedPage, loadOr404, pagePathname } from "../lib/api.server";
 import { pageReuse } from "../lib/page-reuse";
-import { breadcrumbLd, pageMeta, siteUrl } from "../lib/seo";
-import { relativeTime } from "../lib/format";
+import { breadcrumbLd, pageMeta, siteUrl, titled } from "../lib/seo";
+import { formatCount, relativeTime } from "../lib/format";
 import { IconChevronRight } from "../components/icons";
 import { IntentLink } from "../components/ui/IntentLink";
 import { BrandMark } from "../components/BrandMark";
 import { PhoneBar } from "../components/shell/PhoneBar";
 import { navUp } from "../components/shell/nav";
 import type { Screen } from "../components/shell/screens";
+import { apiIn, L, localeOf, localizePath, translator, useLocale, useT, type Locale } from "../lib/i18n";
 
-export const handle: Screen = { home: navUp("/topics").tab, name: "Temas" };
+export const handle: Screen = { home: navUp("/topics").tab, name: L("Temas", "Topics") };
 export { pageHeaders as headers } from "../lib/api.server";
 export const { clientLoader, shouldRevalidate } = pageReuse<typeof loader>();
 
 export async function loader({ request }: { request: Request }) {
-  return cachedPage(300, await apiGet<TopicsResponse>("/api/site/topics", { signal: request.signal }));
+  return cachedPage(300, await loadOr404<TopicsResponse>(apiIn("/topics", localeOf(pagePathname(request))), { signal: request.signal }));
 }
 
-export function meta({ loaderData }: Route.MetaArgs) {
-  if (!loaderData) return pageMeta({ title: SITE.topicsTitle, path: "/topics", image: "/og/pages/topics.png" });
+/** A topic group's name and line in the page's language (the industry pack's English). */
+function groupIn(g: TopicGroup, locale: Locale): TopicGroup {
+  const en = locale === "en" ? TOPIC_GROUP_EN[g.key] : undefined;
+  return en ? { ...g, name: en.name, blurb: en.blurb } : g;
+}
+
+export function meta({ loaderData, location }: Route.MetaArgs) {
+  const locale = localeOf(location.pathname);
+  const t = translator(locale);
+  const title = t(SITE.topicsTitle, ENGLISH?.topicsTitle ?? SITE.topicsTitle);
+  if (!loaderData) return [{ title: titled(title) }];
   const { groups, topics } = loaderData;
-  const by = groups.map((g) => g.name.toLowerCase()).join(", ");
-  const indexed = topics.filter((t) => t.indexable);
-  const named = indexed.slice(0, 6).map((t) => t.name.split(" / ")[0]).join(", ");
+  const by = t(groups.map((g) => g.name).join(", "), namesEn(groups.map((g) => groupIn(g, locale).name)));
+  const indexed = topics.filter((topic) => topic.indexable);
+  const named = indexed.slice(0, 6).map((topic) => topicName(topic.slug, topic.name, locale).split(" / ")[0]).join(t(", ", ", "));
   const base = siteUrl();
+  // The page builds its structured data itself: addresses in its language.
+  const url = (path: string) => `${base}${localizePath(path, locale)}`;
   return pageMeta({
-    title: SITE.topicsTitle,
-    description: `Acompanhe as últimas notícias por ${by}: ${named ? `${named} e outros, ` : ""}${topics.length} temas com os destaques e desdobramentos mais recentes, sempre atualizados.`,
+    locale,
+    title,
+    description: t(
+      `${topics.length} temas organizados por ${by}${named ? ` (${named} e outros)` : ""}, com os destaques e desdobramentos mais recentes de cada área.`,
+      `${topics.length} ${SITE.subject} topics across ${by}${named ? `, including ${named}` : ""}: the latest top picks and developments in each, in one place.`,
+    ),
     path: "/topics",
     image: "/og/pages/topics.png",
     jsonLd: [
       {
         "@context": "https://schema.org",
         "@type": "CollectionPage",
-        "@id": `${base}/topics#collection`,
-        url: `${base}/topics`,
-        name: withSubject("Temas"),
-        inLanguage: SITE.locale,
-        isPartOf: { "@id": `${base}/#website` },
+        "@id": `${url("/topics")}#collection`,
+        url: url("/topics"),
+        name: t(withSubject("Temas"), `${SITE.subject} Topics`),
+        inLanguage: locale === "en" ? "en" : SITE.locale,
+        isPartOf: { "@id": `${url("/")}#website` },
         mainEntity: {
           "@type": "ItemList",
           numberOfItems: indexed.length,
-          itemListElement: indexed.map((t, i) => ({ "@type": "ListItem", position: i + 1, name: t.name, url: `${base}/topics/${t.slug}` })),
+          itemListElement: indexed.map((topic, i) => ({ "@type": "ListItem", position: i + 1, name: topicName(topic.slug, topic.name, locale), url: url(`/topics/${topic.slug}`) })),
         },
       },
-      breadcrumbLd([{ name: SITE.name, path: "/" }, { name: "Temas", path: "/topics" }]),
+      breadcrumbLd([{ name: SITE.name, path: "/" }, { name: L("Temas", "Topics"), path: "/topics" }], locale),
     ],
   });
 }
 
+const BACK = { to: "/more", label: L("Meu", "Me") };
+
 /** Phones: a row per topic in a grouped list; wider screens: a card per topic. */
-function TopicCard({ t }: { t: TopicSummary }) {
+function TopicCard({ topic }: { topic: TopicSummary }) {
+  const t = useT();
+  const locale = useLocale();
   return (
     <IntentLink
       viewTransition
-      to={`/topics/${t.slug}`}
+      to={`/topics/${topic.slug}`}
       className="group flex items-center gap-3 py-3 pl-4 pr-3 transition-colors active:bg-bg-sunk lg:card lg:card-hover lg:h-full lg:flex-col lg:items-stretch lg:gap-0 lg:px-5 lg:py-4 lg:active:bg-surface"
     >
-      {t.brand && (
+      {topic.brand && (
         <span className="flex shrink-0 lg:hidden">
-          <BrandMark brand={t.brand} size={30} />
+          <BrandMark brand={topic.brand} size={30} />
         </span>
       )}
       <span className="min-w-0 flex-1 lg:flex lg:flex-col">
-        <span className="flex items-center gap-2.5 text-[15.5px] font-semibold text-ink transition-colors group-hover:text-accent lg:text-[15px] lg:font-bold">
-          {t.brand && (
+        <span className="flex items-center gap-2.5 text-ui-body-plus font-semibold text-ink transition-colors group-hover:text-accent lg:text-ui-body lg:font-bold">
+          {topic.brand && (
             <span className="hidden lg:flex">
-              <BrandMark brand={t.brand} size={22} />
+              <BrandMark brand={topic.brand} size={22} />
             </span>
           )}
-          {t.name}
+          {topicName(topic.slug, topic.name, locale)}
         </span>
-        <span className="mt-0.5 line-clamp-1 text-[12.5px] leading-[1.6] text-ink-4 lg:mt-1.5 lg:line-clamp-2 lg:flex-1 lg:text-[13px] lg:leading-[1.65] lg:text-ink-2">
-          {t.latest?.title ?? t.definition}
+        <span className="mt-0.5 line-clamp-1 text-ui-caption-lg leading-[1.6] text-ink-4 lg:mt-1.5 lg:line-clamp-2 lg:flex-1 lg:text-ui-label lg:leading-[1.65] lg:text-ink-2">
+          {topic.latest?.title ?? topicDefinition(topic.slug, topic.definition, locale)}
         </span>
-        <span className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11.5px] text-ink-4 lg:mt-3 lg:justify-between">
-          {t.latest && <time dateTime={t.latest.at} suppressHydrationWarning>{relativeTime(t.latest.at)}</time>}
+        <span className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-ui-caption-md text-ink-4 lg:mt-3 lg:justify-between">
+          {topic.latest && <time dateTime={topic.latest.at} suppressHydrationWarning>{relativeTime(topic.latest.at, Date.now(), locale)}</time>}
           <span>
-            {t.recent > 0 ? (
-              <>
-                Últimos 30 dias: <span className="num font-semibold text-ink-3">{t.recent}</span>
-              </>
+            {topic.recent > 0 ? (
+              t(
+                <>
+                  Últimos 30 dias: <span className="num font-semibold text-ink-3">{topic.recent}</span>
+                </>,
+                <>
+                  <span className="num font-semibold text-ink-3">{formatCount(topic.recent, "en")}</span> in the last 30 days
+                </>,
+              )
             ) : (
-              "Nenhum destaque novo nos últimos 30 dias"
+              t("Nenhum destaque novo nos últimos 30 dias", "No new top picks in the last 30 days")
             )}
           </span>
         </span>
@@ -97,31 +126,40 @@ function TopicCard({ t }: { t: TopicSummary }) {
 }
 
 export default function TopicsPage() {
+  const t = useT();
+  const locale = useLocale();
   const { groups, topics } = useLoaderData<typeof loader>();
   return (
     <div className="pb-10">
-      <PhoneBar back={{ to: "/more", label: "Meu" }} title="Temas" />
+      <PhoneBar back={BACK} title={t("Temas", "Topics")} />
       <header className="pb-2 pt-3 lg:pt-1">
-        <h1 data-page-title="" className="text-[24px] font-semibold leading-[1.3] text-ink">Por tema</h1>
-        <p className="mt-1.5 text-[13px] leading-relaxed text-ink-3">
-          {`Navegue por ${groups.map((g) => g.name.toLowerCase()).join(", ")}: `}
-          <span className="num">{topics.length}</span> temas com os destaques e desdobramentos mais recentes.
+        <h1 data-page-title="" className="text-ui-heading-lg font-semibold leading-[1.3] text-ink">{t(subjectAfter("Por tema"), `Browse ${SITE.subject} by Topic`)}</h1>
+        <p className="mt-1.5 text-ui-label leading-relaxed text-ink-3">
+          {t(
+            <>
+              {`Organizados por ${groups.map((g) => g.name.toLowerCase()).join(", ")}: `}
+              <span className="num">{topics.length}</span> temas com os destaques e desdobramentos mais recentes.
+            </>,
+            <>
+              <span className="num">{topics.length}</span> topics across {namesEn(groups.map((g) => groupIn(g, locale).name))}. Pick the ones you care about to see the latest.
+            </>,
+          )}
         </p>
       </header>
-      {groups.map((g) => (
+      {groups.map((g) => groupIn(g, locale)).map((g) => (
         <section key={g.key} aria-labelledby={`topics-${g.key}`} className="pt-8">
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-            <h2 id={`topics-${g.key}`} className="text-[15px] font-bold text-ink">
+            <h2 id={`topics-${g.key}`} className="text-ui-body font-bold text-ink">
               {g.name}
             </h2>
-            <p className="text-[12px] text-ink-4">{g.blurb}</p>
+            <p className="text-ui-caption text-ink-4">{g.blurb}</p>
           </div>
           <ul className="mt-3 divide-y divide-line-soft overflow-hidden rounded-card border border-line bg-surface lg:mt-3.5 lg:grid lg:grid-cols-3 lg:gap-3 lg:divide-y-0 lg:overflow-visible lg:rounded-none lg:border-0 lg:bg-transparent xl:grid-cols-4">
             {topics
-              .filter((t) => t.group === g.key)
-              .map((t) => (
-                <li key={t.slug}>
-                  <TopicCard t={t} />
+              .filter((topic) => topic.group === g.key)
+              .map((topic) => (
+                <li key={topic.slug}>
+                  <TopicCard topic={topic} />
                 </li>
               ))}
           </ul>

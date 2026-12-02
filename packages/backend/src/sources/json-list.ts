@@ -2,7 +2,7 @@
 import { credential } from "../config.ts";
 import { languageHeaders, requireOk } from "../lib/http-fetch.ts";
 import { JINA_PREFIX, jinaRead } from "../providers/jina.ts";
-import { fetchListing } from "./listing-fetch.ts";
+import { fetchConditionalListing, fetchListing, type ListingRead, type ListingValidator } from "./listing-fetch.ts";
 import { collapseWhitespace, stripTags } from "../lib/text.ts";
 import { readPublicationDate, type PublicationDate } from "./dates.ts";
 import { FetchError, type Candidate, type SourceRow } from "./types.ts";
@@ -138,7 +138,47 @@ function embeddedJson(html: string, source: SourceRow): unknown {
   throw new FetchError(`embedded key ${key} not found`);
 }
 
-export async function fetchJsonList(source: SourceRow): Promise<Candidate[]> {
+/** The keys an operator needs at the layer where a path stopped. */
+function keyList(obj: unknown): string {
+  return Object.keys(obj as object).slice(0, 8).join(", ") || "none";
+}
+
+/** The deepest layer a path still reached: a wrong path and a field the upstream moved differ exactly here. */
+function stoppedAt(data: unknown, path: string): string {
+  let cur: unknown = data;
+  let at = "(root)";
+  for (const seg of path.split(".")) {
+    if (cur === null || typeof cur !== "object") break;
+    const next = Array.isArray(cur) && /^\d+$/.test(seg) ? cur[Number(seg)] : (cur as Record<string, unknown>)[seg];
+    if (next === undefined) return `${at} (keys: ${keyList(cur)})`;
+    cur = next;
+    at = at === "(root)" ? seg : `${at}.${seg}`;
+  }
+  // A layer that is null or a scalar has no keys to list: failure envelopes often answer "data": null.
+  return cur !== null && typeof cur === "object" ? `${at} (keys: ${keyList(cur)})` : `${at} (${cur === null ? "null" : `a ${typeof cur}`})`;
+}
+
+/** Failure envelopes answer 200 with the reason in a string field; a body without one still shows its keys. */
+function upstreamReason(data: unknown): string | null {
+  if (!data || typeof data !== "object") return null;
+  for (const key of ["message", "msg", "error"]) {
+    const v = (data as Record<string, unknown>)[key];
+    if (typeof v === "string" && v.trim()) return collapseWhitespace(v).slice(0, 120);
+  }
+  return null;
+}
+
+/** What an items path found instead of an array, where it stopped, and what the API itself said. */
+function notAnArray(data: unknown, items: unknown, path: string | undefined): string {
+  const found = items === undefined ? `nothing at ${stoppedAt(data, path ?? "")}`
+    : items === null ? "null"
+    : typeof items === "object" ? `an object with keys ${keyList(items)}`
+    : `a ${typeof items}`;
+  const reason = upstreamReason(data);
+  return `items path ${path ?? "(root)"} did not resolve to an array: found ${found}${reason ? `; upstream said: ${reason}` : ""}`;
+}
+
+export async function readJsonList(source: SourceRow, opts: { force?: boolean } = {}): Promise<ListingRead> {
   const c = source.config;
   const url = String(c.url ?? "");
   const headers: Record<string, string> = { accept: "application/json, text/html;q=0.9", ...languageHeaders(c.acceptLanguage), ...(c.headers ?? {}) };
@@ -147,16 +187,32 @@ export async function fetchJsonList(source: SourceRow): Promise<Candidate[]> {
     if (token) headers.authorization = `Bearer ${token}`;
   }
   const embedded = c.mode === "html_json_key" || c.mode === "html_window_var";
+  const method = String(c.method ?? "GET").toUpperCase();
+  let text: string;
+  let validator: ListingValidator | null = null;
   // A page that blocks our addresses can be read through Jina's rendered HTML, which keeps its scripts.
-  const text = embedded && url.startsWith(JINA_PREFIX)
-    ? (await jinaRead(url.slice(JINA_PREFIX.length), { purpose: "source_listing", subject: `source:${source.id}`, format: "html", perRead: true })).markdown
-    : requireOk(await fetchListing(url, {
+  if (embedded && url.startsWith(JINA_PREFIX)) {
+    text = (await jinaRead(url.slice(JINA_PREFIX.length), { purpose: "source_listing", subject: `source:${source.id}`, format: "html", perRead: true })).markdown;
+  } else if (!url.startsWith(JINA_PREFIX) && method === "GET" && !c.bodyJson) {
+    const cond = await fetchConditionalListing(url, source, headers, {
+      force: opts.force,
+      cursorKey: "listing",
+      redirectPolicy: "same-origin",
+      method,
+      timeoutMs: 25_000,
+    });
+    validator = cond.validator;
+    if (cond.notModified) return { candidates: [], validator, notModified: true };
+    text = requireOk(cond.res).text();
+  } else {
+    text = requireOk(await fetchListing(url, {
       redirectPolicy: "same-origin",
       method: c.method ?? "GET",
       headers: c.bodyJson ? { ...headers, "content-type": "application/json" } : headers,
       body: c.bodyJson ? JSON.stringify(c.bodyJson) : undefined,
       timeoutMs: 25_000,
     })).text();
+  }
   let data: unknown;
   if (embedded) data = embeddedJson(text, source);
   else {
@@ -166,9 +222,10 @@ export async function fetchJsonList(source: SourceRow): Promise<Candidate[]> {
       throw new FetchError("response is not JSON");
     }
   }
-  let items = c.itemsPath ? getPath(data, c.itemsPath) : c.jsonKey ? getPath(data, c.jsonKey) : data;
+  const itemsPath = c.itemsPath || c.jsonKey || undefined;
+  let items = itemsPath ? getPath(data, itemsPath) : data;
   if (c.itemsObjectValues && items && typeof items === "object" && !Array.isArray(items)) items = Object.values(items);
-  if (!Array.isArray(items)) throw new FetchError("items path did not resolve to an array");
+  if (!Array.isArray(items)) throw new FetchError(notAnArray(data, items, itemsPath));
 
   const out: Candidate[] = [];
   for (const item of items) {
@@ -195,5 +252,9 @@ export async function fetchJsonList(source: SourceRow): Promise<Candidate[]> {
     });
   }
   if (items.length > 0 && out.length === 0 && !c.requireBoolean && !c.minNumeric) throw new FetchError("no items mapped (check title/url paths)");
-  return out;
+  return { candidates: out, validator, notModified: false };
+}
+
+export async function fetchJsonList(source: SourceRow): Promise<Candidate[]> {
+  return (await readJsonList(source, { force: true })).candidates;
 }

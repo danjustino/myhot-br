@@ -33,11 +33,15 @@ export const CAPABILITIES = {
   digest: { label: "Resumo do evento", env: "DIGEST_MODEL", default: DEFAULTS.digest ?? "default", purposes: ["story_digest"] },
   // Dailies are computed by rule; report_lead and report_daily remain for their older receipts.
   report: { label: "Abertura e seções do semanal e do mensal (o diário é montado por regra, sem modelo)", env: "REPORT_MODEL", default: DEFAULTS.report ?? "default", purposes: ["report_weekly", "report_monthly", "report_lead", "report_daily"] },
-  translate: { label: "Tradução do texto completo dos selecionados (inclui posts citados)", env: "TRANSLATE_MODEL", default: DEFAULTS.translate ?? "default", purposes: ["translate_body", "translate_quoted"] },
+  translate: { label: "Tradução (o texto completo dos destaques e dos posts citados para o português; em sites com edição em inglês, também títulos, resumos, assuntos e relatórios em inglês)", env: "TRANSLATE_MODEL", default: DEFAULTS.translate ?? "default", purposes: ["translate_body", "translate_quoted", "translate_copy_en"] },
   feedback: { label: "Triagem de feedback (se o feedback do leitor tem conteúdo; os vazios não são encaminhados)", env: "FEEDBACK_MODEL", default: DEFAULTS.feedback ?? "default", purposes: ["judge_feedback"] },
 } satisfies Record<string, Capability>;
 
 export type CapabilityKey = keyof typeof CAPABILITIES;
+
+/** Article analysis steps whose unknown paid receipt stops an article until released (jobs/content.ts). */
+const ANALYSIS_CAPABILITIES = ["prefilter", "score", "understand", "summarize", "wording", "structure"] as const satisfies readonly CapabilityKey[];
+export const ANALYSIS_PURPOSES: ReadonlySet<string> = new Set(ANALYSIS_CAPABILITIES.flatMap((key) => CAPABILITIES[key].purposes));
 
 /** Every step: the engine's, then the installed modules' (their defaults also from site/models.ts). */
 export function capabilities(): Record<string, Capability> {
@@ -58,7 +62,7 @@ export async function stepsOnService(service: string, models?: ReadonlySet<strin
         return model && model.service === service && (!models || models.has(model.model));
       });
     })
-    .map(([, c]) => c.label.split(" (")[0]!);
+    .map(([, c]) => c.label.split("（")[0]!);
   return [...new Set(steps)];
 }
 
@@ -76,6 +80,20 @@ async function switches(): Promise<Record<string, string>> {
 
 export function invalidateModelCache() {
   cache = null;
+}
+
+/**
+ * Persists or clears the admin model override for one capability in settings (`models.<capability>`).
+ * Cache invalidation is process-local; other processes refresh on their 1-minute cache TTL.
+ */
+export async function setModelOverride(capability: string, model: string | null, actor: string): Promise<void> {
+  const key = `models.${capability}`;
+  if (model === null) await sql`DELETE FROM settings WHERE key = ${key}`;
+  else {
+    await sql`INSERT INTO settings (key, value, updated_by) VALUES (${key}, ${sql.json({ model })}, ${actor})
+              ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()`;
+  }
+  invalidateModelCache();
 }
 
 /** Whether a registered model explicitly declares image input support. Unspecified means text-only. */

@@ -4,9 +4,9 @@
 // daily archive counting 400 issues beside a masthead that numbers 405.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import type { ReportDetail, ReportKind, ReportNavigationEntry } from "@aihot/contracts/site";
+import type { ReportDetail, ReportKind, ReportNavigationEntry } from "@aihot/contracts/reports";
 import { isoWeekLabel } from "@aihot/contracts/time";
-import { chipLabel, issueNumber, neighbourLabel, periodGrid } from "../app/features/report/format.ts";
+import { archiveGroups, neighbourLabel, periodGrid, recentIssues } from "../app/features/report/format.ts";
 import { fakeApi, startWebServer, type WebServer } from "./web-server.ts";
 
 const kinds: ReportKind[] = ["daily", "weekly", "monthly"];
@@ -44,7 +44,7 @@ after(() => web.stop());
 function masthead(html: string): string {
   const header = /<header class="pt-5 lg:pt-0">([\s\S]*?)<\/header>/.exec(html);
   assert.ok(header, "the report masthead is rendered");
-  return header[1]!.replace(/<[^>]+>/g, " ");
+  return header[1]!.replace(/<[^>]+>/g, "");
 }
 
 for (const kind of kinds) {
@@ -52,8 +52,8 @@ for (const kind of kinds) {
     const response = await fetch(`${web.origin}/${kind}`);
     assert.equal(response.status, 200, web.logs());
     const visible = masthead(await response.text());
-    assert.match(visible, /Edição nº\s*405\b/);
-    assert.doesNotMatch(visible, /Edição nº\s*400\b/);
+    assert.match(visible, /第\s*405\s*期/);
+    assert.doesNotMatch(visible, /第\s*400\s*期/);
   });
 
   test(`the oldest ${kind} issue, outside the navigation, keeps its number`, async () => {
@@ -61,7 +61,7 @@ for (const kind of kinds) {
     assert.ok(!index(kind).some((entry) => entry.key === first));
     const response = await fetch(`${web.origin}/${kind}/${first}`);
     assert.equal(response.status, 200, web.logs());
-    assert.match(masthead(await response.text()), /Edição nº\s*1\b/);
+    assert.match(masthead(await response.text()), /第\s*1\s*期/);
   });
 
   test(`the ${kind} calendar labels this issue with its own number and makes up none for others`, () => {
@@ -69,32 +69,30 @@ for (const kind of kinds) {
     const { cells } = periodGrid(kind, first, index(kind), 1);
     const current = cells.find((cell) => cell.key === first)!;
     assert.equal(current.state, "current");
-    assert.match(current.label, /edição 1\b/);
+    assert.match(current.label, /第 1 期/);
     const unlisted = cells.find((cell) => cell.key === keys[kind][1])!;
-    assert.doesNotMatch(unlisted.label, /edição \d+/, "an issue the navigation does not list gets no number");
-    assert.equal(issueNumber(index(kind), keys[kind].at(-1)!), 405);
+    assert.doesNotMatch(unlisted.label, /第 \d+ 期/, "an issue the navigation does not list gets no number");
     const stale = periodGrid(kind, first, [{ key: first, issueNumber: 9 }], 10);
-    assert.match(stale.cells.find((cell) => cell.key === first)!.label, /edição 10\b/, "the report's own number wins over an older navigation");
+    assert.match(stale.cells.find((cell) => cell.key === first)!.label, /第 10 期/, "the report's own number wins over an older navigation");
   });
 }
 
 test("the daily archive counts every issue, as the masthead numbers them", async () => {
   const response = await fetch(`${web.origin}/daily/archive`);
   assert.equal(response.status, 200, web.logs());
-  assert.match(masthead(await response.text()), /\b405\s+edições/);
+  assert.match(masthead(await response.text()), /共\s*405\s*期/);
 });
 
 // On 2 January 2027 the chip for the 31 December issue read "12月31日" and the 1 January issue's "前一日"
 // link "前一日 · 12月31日": both read as 2027's (KKKKhazix/AIHOT#274).
-test("a day of another São Paulo year carries its year in the phone chip and the prev/next links", () => {
-  const days = [{ key: "2026-12-31", issueNumber: 400, title: "Edição 400" }, { key: "2027-01-01", issueNumber: 401, title: "Edição 401" }];
-  assert.equal(chipLabel("daily", "2027-01-02", days, "2027-01-02"), "Hoje");
-  assert.equal(chipLabel("daily", "2027-01-01", days, "2027-01-02"), "1 jan");
-  assert.equal(chipLabel("daily", "2026-12-31", days, "2027-01-02"), "31 dez 2026");
-  const endOfYear = Date.parse("2026-12-31T23:30:00-03:00");
+test("a day of another Beijing year carries its year in the phone chip and the prev/next links", () => {
+  const days = ["2027-01-02", "2027-01-01", "2026-12-31"].map((key, i) => ({ key, issueNumber: 402 - i }));
+  const chips = recentIssues("daily", archiveGroups("daily", days, "zh"), "2027-01-02", "zh");
+  assert.deepEqual(chips.map((c) => c.label), ["Hoje", "1 jan", "31 dez 2026"]);
+  const endOfYear = Date.parse("2026-12-31T23:30:00+08:00");
   assert.equal(neighbourLabel("daily", "2026-12-30", "prev", endOfYear), "Dia anterior · 30 dez");
   assert.equal(neighbourLabel("daily", "2027-01-01", "prev", endOfYear), "Dia anterior · 1 jan 2027");
-  const newYear = Date.parse("2027-01-01T08:00:00-03:00");
+  const newYear = Date.parse("2027-01-01T08:00:00+08:00");
   assert.equal(neighbourLabel("daily", "2026-12-31", "prev", newYear), "Dia anterior · 31 dez 2026");
   assert.equal(neighbourLabel("daily", "2027-01-02", "next", newYear), "Dia seguinte · 2 jan");
 });

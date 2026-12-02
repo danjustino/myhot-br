@@ -25,14 +25,14 @@ async function source(tier: string, config = {}, opts: { kind?: string; mode?: s
 }
 
 const jobs = (articleId: string) => sql<{ name: string; data: { signalOnly?: boolean } }[]>`
-  SELECT name, data FROM pgboss.job WHERE data->>'articleId' = ${articleId} AND name IN (${QUEUES.extractBody}, ${QUEUES.analyze}, ${QUEUES.group})`;
+  SELECT name, data FROM pgboss.job WHERE data->>'articleId' = ${articleId} AND name IN (${QUEUES.extractBody}, ${QUEUES.analyze}, ${QUEUES.group}, ${QUEUES.groupSignal})`;
 
 test("the first external discovery uses a paused verified publisher, keeps the real discovery and queues extraction once", async () => {
   const scope = `https://www.${tag()}.example/news`;
   const official = await source("T1", { publisherUrlPrefixes: [scope], fetchPublicContent: true }, { enabled: false });
   const media = await source("T2");
   const url = `${scope}/release`;
-  const input = { sourceId: media, items: [{ url, title: "Release", author: "HN submitter", publishedAt: new Date().toISOString() }] };
+  const input = { sourceId: media, items: [{ url, title: "Release", author: "HN submitter", publishedAt: new Date(Date.now() - 60_000).toISOString() }] };
   assert.equal((await ingestItems(input)).created, 1);
   const [a] = await sql`SELECT * FROM articles WHERE url = ${url}`;
   assert.deepEqual([a!.source_id, a!.author, a!.revision, a!.body_status], [official, null, 1, "pending"]);
@@ -47,9 +47,9 @@ test("a repeated signal discovery adopts a newly registered publisher and resume
   const scope = `https://${tag()}.example/news`;
   const signal = await source("T2", {}, { mode: "hot_signal" });
   const url = `${scope}/release`;
-  const first = await upsertMaterial({ sourceId: signal, url, title: "Original", bodyText: "Preserved body", via: "fetch", publishedAt: new Date() });
+  const first = await upsertMaterial({ sourceId: signal, url, title: "Original", bodyText: "Preserved body", via: "fetch", publishedAt: new Date(Date.now() - 60_000) });
   await queueProcessing(first.articleId);
-  assert.deepEqual((await jobs(first.articleId)).map((j) => [j.name, j.data.signalOnly]), [[QUEUES.group, true]]);
+  assert.deepEqual((await jobs(first.articleId)).map((j) => [j.name, j.data.signalOnly]), [[QUEUES.groupSignal, true]]);
   assert.equal((await settleNonEditorial(first.articleId)).group, true);
   const [before] = await sql`SELECT * FROM articles WHERE id = ${first.articleId}`;
   const official = await source("T1", { publisherUrlPrefixes: [scope] }, { enabled: false });
@@ -60,7 +60,7 @@ test("a repeated signal discovery adopts a newly registered publisher and resume
   for (const key of ["revision", "content_hash", "title", "body_text", "published_at", "discovered_at", "timeline_at"]) assert.deepEqual(a![key], before![key], key);
   assert.equal(a!.source_id, official);
   assert.equal(a!.processing_state, "new", "a previously settled signal still needs editorial judgement");
-  assert.deepEqual((await jobs(first.articleId)).map((j) => j.name).sort(), [QUEUES.analyze, QUEUES.group].sort());
+  assert.deepEqual((await jobs(first.articleId)).map((j) => j.name).sort(), [QUEUES.analyze, QUEUES.groupSignal].sort());
   assert.equal((await settleNonEditorial(first.articleId)).group, false, "the old signal job will stop after attribution changes");
   assert.deepEqual((await sql`SELECT source_id, via FROM article_discoveries WHERE article_id = ${first.articleId} ORDER BY via`).map((d) => [d.source_id, d.via]), [[signal, "fetch"], [signal, "ingest"]]);
   const revised = await upsertMaterial({ sourceId: official, url, title: "Publisher edit", bodyText: "Actual publisher update", via: "fetch" });
@@ -74,7 +74,7 @@ for (const entrance of ["publisher", "source-mode"] as const) test(`${entrance} 
   const scope = `https://${tag()}.example/news`;
   const signal = await source("T1", {}, { mode: "hot_signal" });
   const make = async (name: string) => (await upsertMaterial({ sourceId: signal, url: `${scope}/${name}`,
-    title: `Release ${name}`, bodyText: "Preserved original material", via: "fetch", publishedAt: new Date() })).articleId;
+    title: `Release ${name}`, bodyText: "Preserved original material", via: "fetch", publishedAt: new Date(Date.now() - 60_000) })).articleId;
   const fresh = await make("new");
   await settleNonEditorial(fresh);
   assert.equal((await groupArticle(fresh, { signalOnly: true })).verdict, "signal-unmatched");
@@ -86,7 +86,9 @@ for (const entrance of ["publisher", "source-mode"] as const) test(`${entrance} 
   if (entrance === "publisher") {
     await source("T1", { publisherUrlPrefixes: [scope] });
     for (const [id, name] of [[fresh, "new"], [judged, "already-judged"]]) {
-      assert.equal((await upsertMaterial({ sourceId: signal, url: `${scope}/${name}`, title: "Discovery", via: "fetch" })).articleId, id);
+      const promoted = await upsertMaterial({ sourceId: signal, url: `${scope}/${name}`, title: "Discovery", via: "fetch" });
+      assert.equal(promoted.articleId, id);
+      assert.equal(promoted.processingNeeded, id === fresh, "only a promotion without a current judgement needs processing");
     }
   } else {
     const [s] = await sql`SELECT updated_at FROM sources WHERE id=${signal}`;
@@ -124,7 +126,7 @@ test("attribution reuses an existing current-revision editorial judgement even a
   await settleNonEditorial(articleId);
   await source("T1", { publisherUrlPrefixes: [scope] });
   const result = await upsertMaterial({ sourceId: media, url, title: "Changed discovery", via: "fetch" });
-  assert.equal(result.processingNeeded, undefined);
+  assert.equal(result.processingNeeded, false);
   assert.equal((await jobs(articleId)).length, 0);
   assert.equal((await sql`SELECT 1 FROM analyses WHERE article_id = ${articleId}`).length, 1);
 });
@@ -168,7 +170,7 @@ test("a later verified publisher repairs source and author, preserving judgement
   assert.equal(p!.visible_after.toISOString(), before!.visible_after.toISOString());
   assert.equal(p!.revision, before!.revision + 1);
   assert.equal((await sql`SELECT 1 FROM article_discoveries WHERE article_id = ${articleId}`).length, 2);
-  assert.equal((await sql`SELECT 1 FROM audit_log WHERE action = 'article.attribution' AND subject = ${`article:${articleId}`}`).length, 1);
+  assert.equal((await sql`SELECT 1 FROM audit_log WHERE action = 'article.attribution' AND subject = ${`content:${articleId}`}`).length, 1);
   assert.equal((await sql`SELECT 1 FROM analyses WHERE article_id = ${articleId}`).length, 1);
   await upsertMaterial({ sourceId: media, url, title: "Aggregator changed title", author: "Another submitter", via: "fetch" });
   assert.equal((await sql`SELECT source_id FROM articles WHERE id = ${articleId}`)[0]!.source_id, official);

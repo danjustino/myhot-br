@@ -11,6 +11,12 @@ import { sql, type Db } from "../db.ts";
 import { sha256, stableJson } from "../lib/ids.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
 
+export const AUTO_RELEASE_NOTE = "Liberado automaticamente: resultado desconhecido há mais de 30 minutos, cobrança não conferida";
+
+/** Whether receipt r has used its automatic release, including attempts recorded before the flag. */
+export const alreadyAutoReleased = sql`EXISTS (SELECT 1 FROM receipt_attempts a WHERE a.receipt_id = r.id
+  AND (a.auto_released OR a.error LIKE ${AUTO_RELEASE_NOTE + "%"}))`;
+
 /** The text of a spent budget's error; with `%` for both parts it is the LIKE pattern that finds every saved one. */
 export const budgetMessage = (service: string, window: string) => `Budget for ${service} exhausted (${window})`;
 
@@ -86,6 +92,15 @@ export function failureKind(error: unknown): FailureKind {
 /** The receipt a failed call leaves to look at: its unusable answer, or the request whose outcome is unknown. */
 export function failedReceiptId(error: unknown): number | null {
   return error instanceof ModelOutputError || error instanceof ReceiptUnknownError ? error.receiptId : null;
+}
+
+/**
+ * A failure that ends a batch run without counting against its items: model calls switched off, a full
+ * budget, an account refusal, the same request in flight, or the provider down for now.
+ */
+export function stopsBatchRun(error: unknown): boolean {
+  return ["off", "budget", "busy", "outage"].includes(failureKind(error))
+    || (error instanceof ProviderRejectedError && error.accessRefused);
 }
 
 /** The provider boundary accepts both OpenAI-compatible nested errors and flat provider errors. */
@@ -186,6 +201,19 @@ export interface ReceiptResult {
 }
 
 const PENDING_STALE_MS = 10 * 60 * 1000;
+const ARCHIVED_COLLECTION_RESPONSE = { _archived: true } as const;
+
+export class ReceiptArchivedError extends Error {
+  readonly receiptId: number;
+  constructor(receiptId: number) {
+    super(`Receipt ${receiptId} is settled and its time-windowed collection payload was archived; pass a fresh attemptTag to pay again`);
+    this.receiptId = receiptId;
+  }
+}
+
+export function isArchivedReceiptResponse(value: unknown): boolean {
+  return !!value && typeof value === "object" && !Array.isArray(value) && (value as { _archived?: unknown })._archived === true;
+}
 
 export function logicalKeyFor(req: ReceiptRequest): string {
   const identity = sha256(stableJson(req.identity));
@@ -269,6 +297,9 @@ export async function paidRequest(req: ReceiptRequest, call: () => Promise<CallO
     await tx`SELECT pg_advisory_xact_lock(hashtext(${"budget:" + req.service}))`;
     const [existing] = await tx<ReceiptRow[]>`
       SELECT id, status, response, created_at, updated_at FROM receipts WHERE logical_key = ${logicalKey} FOR UPDATE`;
+    if (existing?.status === "completed" && isArchivedReceiptResponse(existing.response)) {
+      return { kind: "archived" as const, row: existing };
+    }
     if (existing?.status === "received" || existing?.status === "completed") return { kind: "reuse" as const, row: existing };
     // Finish business writes from saved answers during shutdown, but never reserve or send the
     // next paid page/batch. An answer already in flight still saves below, without this check.
@@ -303,6 +334,7 @@ export async function paidRequest(req: ReceiptRequest, call: () => Promise<CallO
     return { kind: "call" as const, id: row!.id, attemptId };
   });
 
+  if (claimed.kind === "archived") throw new ReceiptArchivedError(claimed.row.id);
   if (claimed.kind === "reuse") return { receiptId: claimed.row.id, response: claimed.row.response, reused: true };
   if (claimed.kind === "busy") throw new ReceiptBusyError(`Receipt ${claimed.row.id} is in flight`);
   if (claimed.kind === "unknown") {
@@ -399,10 +431,13 @@ export function awaitingRelease(receipt: ReturnType<typeof sql> = sql`receipts`)
  * Releases an unknown receipt: marked failed, so the next attempt of its request calls again (who
  * releases and when: operations/recover.ts). Null when the receipt is not, or no longer, unknown.
  */
-export async function releaseUnknownReceipt(db: Db, id: number, error: string): Promise<{ subject: string | null; purpose: string } | null> {
+export async function releaseUnknownReceipt(db: Db, id: number, error: string, opts: { autoReleased?: boolean } = {}): Promise<{ subject: string | null; purpose: string } | null> {
   const [released] = await db<{ subject: string | null; purpose: string }[]>`
     UPDATE receipts SET status = 'failed', error = ${error}, updated_at = now() WHERE id = ${id} AND status = 'unknown' RETURNING subject, purpose`;
-  if (released) await db`UPDATE receipt_attempts SET status = 'failed', error = ${error} WHERE receipt_id = ${id} AND status = 'unknown'`;
+  if (released) {
+    await db`UPDATE receipt_attempts SET status = 'failed', error = ${error}, auto_released = ${opts.autoReleased === true}
+             WHERE receipt_id = ${id} AND status = 'unknown'`;
+  }
   return released ?? null;
 }
 
@@ -415,4 +450,43 @@ export async function completeReceipt(db: Db, receiptId: number, storedElsewhere
 /** Marks a received response that could not be used (e.g. unparsable) so a fresh attempt can be made. */
 export async function rejectReceivedResponse(receiptId: number, reason: string): Promise<void> {
   await sql`UPDATE receipts SET status = 'failed', error = ${reason.slice(0, 2000)}, updated_at = now() WHERE id = ${receiptId}`;
+}
+
+/**
+ * Compacts bulky provider responses on settled receipts older than `before` without ever causing a
+ * historical rerun to pay twice:
+ * 1. Time-windowed collection payloads (`jina` keyed by `day`, and `socialdata` search/scan feeds keyed
+ *    by `window`) are never re-requested under an old day/window; their multi-megabyte page/feed blobs
+ *    are replaced with `{"_archived":true}`.
+ * 2. Settled chat-completion receipts strip reasoning traces and provider envelope fields while keeping
+ *    `choices[0].message.content`, `finish_reason` and `usage` intact, so un-tagged reruns (and rolled-back
+ *    releases) continue to reuse the paid answer directly at zero cost.
+ */
+export async function pruneCompletedReceiptResponses(before: Date): Promise<number> {
+  const archivedCollections = await sql`
+    UPDATE receipts
+    SET response = ${sql.json(ARCHIVED_COLLECTION_RESPONSE)}
+    WHERE status = 'completed'
+      AND coalesce(completed_at, created_at) < ${before}
+      AND (service = 'jina' OR (service = 'socialdata' AND purpose IN ('source_fetch', 'x_rename_check', 'monitor.scan')))
+      AND response IS NOT NULL
+      AND NOT (response @> '{"_archived":true}'::jsonb)`;
+  const slimmedChats = await sql`
+    UPDATE receipts
+    SET response = jsonb_strip_nulls(jsonb_build_object(
+      'choices', jsonb_build_array(jsonb_strip_nulls(jsonb_build_object(
+        'message', jsonb_build_object('content', response #>> '{choices,0,message,content}'),
+        'finish_reason', response #>> '{choices,0,finish_reason}'
+      ))),
+      'usage', response -> 'usage',
+      '_slimmed', true
+    ))
+    WHERE status = 'completed'
+      AND coalesce(completed_at, created_at) < ${before}
+      AND purpose NOT LIKE 'eval_%'
+      AND purpose <> 'embedding'
+      AND jsonb_typeof(response -> 'choices') = 'array'
+      AND response #>> '{choices,0,message,content}' IS NOT NULL
+      AND NOT (response @> '{"_slimmed":true}'::jsonb)`;
+  return archivedCollections.count + slimmedChats.count;
 }

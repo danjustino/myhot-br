@@ -77,6 +77,10 @@ Se uma migração nova encontrar uma trava longa, ela mostra o nome do arquivo e
 
 As notas abaixo trazem o que observar em cada atualização do framework original, da mais nova para a mais antiga.
 
+#### Textos da interface em dois idiomas lado a lado (24 de novembro de 2026)
+
+Sem migração e sem variável de ambiente nova. Os textos da interface passaram a ser escritos com o idioma padrão e o inglês juntos, `t("Destaques", "Top Picks")`, preparando uma edição em inglês; as páginas no idioma padrão continuam iguais. O `site/site.ts` ganhou `ENGLISH`, os textos do próprio site na edição em inglês; sem edição em inglês, escreva `export const ENGLISH = null;`. Quem mantém o próprio `site/site.ts` precisa acrescentar essa linha no merge, senão o build reclama que não acha `ENGLISH`.
+
 #### Painel só com senha do admin (15 de novembro de 2026)
 
 O painel não oferece mais login pelo Feishu, só a senha do admin. Ao atualizar, o `setup` roda duas migrações que apagam as identidades do Feishu guardadas no banco (`admin_users.feishu_union_id`, `admin_sessions.auth_claims`), sem nada a fazer à mão. Quem usava o login do Feishu deve definir `ADMIN_PASSWORD` no `.env` (no mínimo 12 caracteres) antes de atualizar; sem isso, sites com páginas de painel se recusam a iniciar em produção. Depois de atualizar, entre com a senha; as sessões antigas do Feishu deixam de valer. `FEISHU_LOGIN_APP_ID`, `FEISHU_LOGIN_APP_SECRET`, `ADMIN_FEISHU_UNION_IDS` e `ADMIN_EMAILS` não são mais lidos e podem sair do `.env`; o aplicativo criado só para login na plataforma aberta do Feishu pode ser desativado. Alertas, encaminhamento de feedback e envio de conteúdo pelo Feishu não mudam. Sites com `ADMIN` igual a `null` em `site/site.ts` (sem páginas de painel) não oferecem mais login no painel nem exigem a senha do admin.

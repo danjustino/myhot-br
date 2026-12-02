@@ -1,3 +1,4 @@
+import { pollFor } from "./poll.ts";
 // Backups restore: a real database dump and file archive (uploads and feedback screenshots) are
 // unpacked and read back; the object store is a stand-in inside this process. A missing uploads directory
 // needs no file archive, an unreadable one is not; a file archive that fails still ships the database and
@@ -246,10 +247,10 @@ test("persistent packing failure still sends the database and reports incomplete
   assert.deepEqual(await readFile(path.join(config.dataDir, "feedback-screenshots/failure.png")), PNG);
 });
 
-test("local retention keeps three dump/archive pairs without deleting source attachments", async () => {
+test("local retention keeps the latest dump/archive pair without deleting source attachments", async () => {
   await save("feedback-screenshots/retained.png");
   for (const day of [1, 2, 3, 4]) await runBackup(new Date(`2026-11-0${day}T04:00:00Z`));
-  assert.deepEqual((await readdir(path.join(config.dataDir, "backups"))).sort(), [2, 3, 4].flatMap(day => [`${stem}-2026110${day}0400.dump`, `${stem}-files-2026110${day}0400.tar.gz`]).sort());
+  assert.deepEqual((await readdir(path.join(config.dataDir, "backups"))).sort(), [`${stem}-202611040400.dump`, `${stem}-files-202611040400.tar.gz`].sort());
   assert.deepEqual(await readFile(path.join(config.dataDir, "feedback-screenshots/retained.png")), PNG);
 });
 
@@ -340,11 +341,10 @@ for (const phase of ["pg_dump", "tar"] as const) {
     child.on("message", message => messages.push(message as typeof messages[number]));
     const exited = once(child, "exit");
     const wait = async (condition: () => boolean | Promise<boolean>) => {
-      const deadline = Date.now() + 15_000;
-      while (!await condition()) {
-        assert.ok(child.exitCode === null && child.signalCode === null && Date.now() < deadline, `backup phase not reached: ${stderr} ${JSON.stringify(messages)}`);
-        await new Promise(resolve => setTimeout(resolve, 20));
-      }
+      await pollFor(async () => {
+        assert.ok(child.exitCode === null && child.signalCode === null, `backup phase not reached: ${stderr} ${JSON.stringify(messages)}`);
+        return condition();
+      }, "backup phase", 15_000);
     };
     let held: number | undefined;
     try {

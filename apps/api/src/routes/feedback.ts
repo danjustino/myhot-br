@@ -10,15 +10,15 @@ async function readForm(raw: unknown, contentType: string): Promise<FeedbackBody
   try {
     form = await new Response(raw as Buffer<ArrayBuffer>, { headers: { "content-type": contentType } }).formData();
   } catch {
-    throw new FeedbackRejected(400, "invalid_request", "Formato de captura de tela inválido. Envie de novo.");
+    throw new FeedbackRejected(400, "invalid_request", "Os dados enviados estão incompletos. Envie de novo.");
   }
   const text = (key: string) => {
     const value = form.get(key);
-    if (value !== null && typeof value !== "string") throw new FeedbackRejected(400, "invalid_request", "Formato do texto do feedback inválido.");
+    if (value !== null && typeof value !== "string") throw new FeedbackRejected(400, "invalid_request", "Não foi possível enviar o feedback. Envie de novo.");
     return value;
   };
   const file = form.get("screenshot");
-  if (file !== null && !(file instanceof File)) throw new FeedbackRejected(400, "invalid_request", "Formato de captura de tela inválido.");
+  if (file !== null && !(file instanceof File)) throw new FeedbackRejected(400, "invalid_request", "A captura de tela não subiu. Escolha a imagem de novo.");
   return {
     content: text("content") ?? "", email: text("email"), pageUrl: text("pageUrl"),
     screenshot: file ? { mime: file.type, data: Buffer.from(await file.arrayBuffer()) } : null,

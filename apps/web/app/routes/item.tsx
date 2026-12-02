@@ -1,14 +1,18 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Await, isRouteErrorResponse, Link, useAsyncError, useLoaderData, useNavigate, useRevalidator, type ClientLoaderFunctionArgs } from "react-router";
+import { TopicLinks } from "../components/ui/TopicLinks";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Await, useLoaderData, type ClientLoaderFunctionArgs } from "react-router";
 import type { Route } from "./+types/item";
-import { REPORT_NAMES, reportDateLabel, type FeedItemSummary, type SiteItemDetail, type StoryFollowupsResponse } from "@aihot/contracts/site";
+import { REPORT_NAMES, reportDateLabel } from "@aihot/contracts/reports";
+import type { FeedItemSummary, SiteItemDetail, StoryFollowupsResponse } from "@aihot/contracts/site";
+import { categoryLabel, displayTagIn, topicName } from "@aihot/contracts/taxonomy";
+import { monthDayEn } from "@aihot/contracts/time";
 import { ITEM_COPY, SITE, withSubject } from "@aihot/site";
+import { ENGLISH } from "@aihot/contracts/english";
 import { linkMentions } from "@aihot/contracts/mentions";
-import { addressRuns } from "@aihot/contracts/addresses";
-import { cachedPage, loadOr404 } from "../lib/api.server";
-import { loadFollowups } from "../features/item/followups.server";
+import { loadItemPage } from "../features/item/page.server";
 import { pageReuse } from "../lib/page-reuse";
 import { articleLd, breadcrumbLd, pageMeta, siteUrl, titled } from "../lib/seo";
+import { useHydrated } from "../lib/hydration";
 import { fullDateTime, timeAgo } from "../lib/format";
 import { markRead } from "../lib/local-state";
 import { copyText } from "../lib/clipboard";
@@ -24,22 +28,25 @@ import { MediaGallery } from "../features/item/MediaGallery";
 import { QuotedPost } from "../features/item/QuotedPost";
 import { ArticleBody } from "../features/item/ArticleBody";
 import { MentionText } from "../components/ui/MentionText";
-import { ActionsSheet, ReaderToolbar, type ActionRow } from "../features/item/ReaderTools";
+import { ActionsSheet, inWeChat, ReaderToolbar, type ActionRow } from "../features/item/ReaderTools";
+import { ItemGone, ItemPreview, ReadingProgress, shareOrCopy, sharesBySheet, Toast, useToast } from "../features/item/ItemChrome";
 import { OutlineSheet } from "../components/ui/OutlineSheet";
-import { scrollToAnchor } from "../lib/motion";
+import { jumpTo, useSwapped } from "../lib/motion";
 import { takePreview } from "../features/item/preview";
-import { IconArrowLeft, IconCopy, IconDownload, IconExternal, IconImage, IconList, IconMenu, IconMore, IconShare } from "../components/icons";
+import { IconCopy, IconDownload, IconExternal, IconImage, IconList, IconMore, IconShare } from "../components/icons";
+import { BackLink } from "../components/shell/BackLink";
 import { BarButton, PhoneBar } from "../components/shell/PhoneBar";
 import { isPhone, type Screen } from "../components/shell/screens";
+import { Link } from "../lib/link";
+import { L, localeOf, localizePath, translator, useLocale, useT, type Locale } from "../lib/i18n";
 
 export const handle: Screen = { home: "featured", toolbar: true };
 export { pageHeaders as headers } from "../lib/api.server";
 
 const PosterSheet = lazy(() => import("../features/item/PosterSheet"));
 
-export async function loader({ params, request }: Route.LoaderArgs) {
-  const item = await loadOr404<SiteItemDetail>(`/api/site/items/${encodeURIComponent(params.id)}`, { signal: request.signal });
-  return cachedPage(600, { item, followups: await loadFollowups(item, request.signal) });
+export function loader({ params, request, pattern }: Route.LoaderArgs) {
+  return loadItemPage(request, params.id, pattern.endsWith("/original") ? "original" : "default");
 }
 
 type Loaded = { item: SiteItemDetail; followups: StoryFollowupsResponse | null };
@@ -53,17 +60,21 @@ const reuse = pageReuse<typeof loader>();
 export const { shouldRevalidate } = reuse;
 export async function clientLoader(args: ClientLoaderFunctionArgs) {
   const { params } = args;
-  const preview = isPhone() && params.id ? takePreview(params.id) : null;
+  const preview = isPhone() && params.id && !args.pattern.endsWith("/original") ? takePreview(params.id) : null;
   if (!preview) return reuse.clientLoader(args);
   return { item: null, preview, detail: reuse.clientLoader(args) } satisfies Preview;
 }
 clientLoader.hydrate = true as const;
 
-export function meta({ loaderData }: Route.MetaArgs) {
-  if (!loaderData) return [{ title: titled("Conteúdo não encontrado") }, { name: "robots", content: "noindex" }];
+export function meta({ loaderData, location }: Route.MetaArgs) {
+  const locale = localeOf(location.pathname);
+  const t = translator(locale);
+  if (!loaderData) return [{ title: titled(t("O conteúdo não existe", "Article not found")) }, { name: "robots", content: "noindex" }];
   const { item } = loaderData;
   if (!item) return [{ title: titled(loaderData.preview.title) }];
+  const section = [...new Set([...(item.category ? [categoryLabel(item.category, locale)] : []), ...item.topics.map((topic) => topicName(topic.slug, topic.name, locale))])];
   return pageMeta({
+    locale,
     title: item.title,
     description: item.summary ?? undefined,
     path: `/items/${item.id}`,
@@ -72,54 +83,23 @@ export function meta({ loaderData }: Route.MetaArgs) {
     noindex: !item.indexable,
     googleNoindex: item.googleNoindex,
     jsonLd: [
-      articleLd({ path: `/items/${item.id}`, headline: item.title, description: item.summary, publishedAt: item.publishedAt ?? item.discoveredAt, image: `/og/items/${item.id}.png`, basedOn: item.links.original }),
+      articleLd({ locale, path: `/items/${item.id}`, headline: item.title, description: item.summary, publishedAt: item.publishedAt ?? item.discoveredAt, image: `/og/items/${item.id}.png`, basedOn: item.links.original, section }),
       breadcrumbLd([
         { name: SITE.name, path: "/" },
-        { name: item.selected ? "Destaques" : "Todas as notícias", path: item.selected ? "/" : "/all" },
+        { name: item.selected ? t("Destaques", "Top Picks") : t("Todas as notícias", `All ${SITE.subject} News`), path: item.selected ? "/" : "/all" },
         { name: item.title, path: `/items/${item.id}` },
-      ]),
+      ], locale),
     ],
   });
 }
 
-/** A 2px accent line across the top that follows long bodies. */
-function ReadingProgress() {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    let frame = 0;
-    const update = () => {
-      frame = 0;
-      const max = document.documentElement.scrollHeight - window.innerHeight;
-      if (ref.current) ref.current.style.transform = `scaleX(${max > 0 ? Math.min(1, Math.max(0, window.scrollY / max)) : 0})`;
-    };
-    const schedule = () => {
-      if (!frame) frame = requestAnimationFrame(update);
-    };
-    update();
-    window.addEventListener("scroll", schedule, { passive: true });
-    window.addEventListener("resize", schedule);
-    return () => {
-      cancelAnimationFrame(frame);
-      window.removeEventListener("scroll", schedule);
-      window.removeEventListener("resize", schedule);
-    };
-  }, []);
-  return <div ref={ref} aria-hidden="true" className="fixed inset-x-0 top-0 z-50 h-[2px] origin-left scale-x-0 bg-accent transition-transform duration-150 ease-out" />;
-}
-
-/** An outline link: a plain click scrolls in place (above); modifier clicks keep the browser's behaviour. */
-function jumpTo(e: React.MouseEvent, id: string) {
-  if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-  if (!document.getElementById(id)) return;
-  e.preventDefault();
-  scrollToAnchor(id);
-}
-
 /**
  * The outline takes what is left of its rail and scrolls within it; with room for fewer than six entries it
- * keeps six (an entry is its 12.5px line at leading-snug plus 8px of padding), and the rail scrolls instead.
+ * keeps six (an entry is its 12.5px line at leading-snug plus 8px of padding, 44px on touch screens), and the
+ * rail scrolls instead.
  */
 function ArticleOutline({ outline }: { outline: SiteItemDetail["outline"] }) {
+  const t = useT();
   const [nav, overscroll] = useContainedScroll<HTMLElement>();
   const containKeys = (e: React.KeyboardEvent<HTMLElement>) => {
     const nav = e.currentTarget;
@@ -130,12 +110,12 @@ function ArticleOutline({ outline }: { outline: SiteItemDetail["outline"] }) {
     if ((up && nav.scrollTop <= 0) || (down && nav.scrollTop + nav.clientHeight >= nav.scrollHeight - 1)) e.preventDefault();
   };
   return (
-    <RailSection title="Sumário" shrink>
-      <nav ref={nav} aria-label="Sumário" tabIndex={overscroll ? 0 : undefined} onKeyDown={containKeys} className={`scrollbar-thin min-h-[calc(6*(12.5px*1.375+8px))] overflow-y-auto ${overscroll}`}>
+    <RailSection title={t("Sumário", "Contents")} shrink>
+      <nav ref={nav} aria-label={t("Sumário", "Contents")} tabIndex={overscroll ? 0 : undefined} onKeyDown={containKeys} className={`scrollbar-thin min-h-[calc(6*(12.5px*1.375+8px))] overflow-y-auto touch:min-h-[calc(6*2.75rem)] ${overscroll}`}>
         <ol className="space-y-0.5 border-l border-line">
           {outline.map((o) => (
             <li key={o.id}>
-              <a href={`#${o.id}`} onClick={(e) => jumpTo(e, o.id)} className={`-ml-px block border-l border-transparent py-1 text-[12.5px] leading-snug text-ink-3 transition-colors hover:border-accent hover:text-ink focus-visible:outline-offset-[-2px] ${o.level > 2 ? "pl-5" : "pl-3"}`}>
+              <a href={`#${o.id}`} onClick={(e) => jumpTo(e, o.id)} className={`-ml-px block border-l border-transparent py-1 text-ui-caption-lg leading-snug text-ink-3 transition-colors hover:border-accent hover:text-ink focus-visible:outline-offset-[-2px] touch:flex touch:min-h-11 touch:items-center ${o.level > 2 ? "pl-5" : "pl-3"}`}>
                 {o.text}
               </a>
             </li>
@@ -146,11 +126,6 @@ function ArticleOutline({ outline }: { outline: SiteItemDetail["outline"] }) {
   );
 }
 
-/** WeChat's in-app browser cannot save downloads: there the Markdown is copied instead. */
-function inWeChat(): boolean {
-  return typeof navigator !== "undefined" && /MicroMessenger/i.test(navigator.userAgent);
-}
-
 function hostOf(url: string): string {
   try {
     return new URL(url).hostname.replace(/^www\./, "");
@@ -159,7 +134,7 @@ function hostOf(url: string): string {
   }
 }
 
-/** The byline, unless the source's name already says it (Blog: Fulano by Fulano, Claude: YouTube by Claude). */
+/** The byline, unless the source's name already says it (公众号：卡尔的AI沃茨 by AI沃茨, Claude：YouTube by Claude). */
 function bylineOf(author: string | null, source: string): string | null {
   const key = (s: string) => s.toLowerCase().replace(/[\s\p{P}]/gu, "");
   const a = author ? key(author) : "";
@@ -167,9 +142,13 @@ function bylineOf(author: string | null, source: string): string | null {
   return a && !s.includes(a) && !a.includes(s) ? author : null;
 }
 
-/** "Resumo diário de 7 nov · Manchete": the daily that carries the article, named as the site names its issues. */
-function dailyName(daily: NonNullable<SiteItemDetail["daily"]>): string {
-  return `${withSubject(REPORT_NAMES.daily)} de ${reportDateLabel("daily", daily.key)}${daily.lead ? " · manchete" : ""}`;
+/** "11月7日 AI 日报 · 头条" / "AI Daily, Nov 7 · Lead story": the daily that carries the article, named as the site names its issues. */
+function dailyName(daily: NonNullable<SiteItemDetail["daily"]>, locale: Locale): string {
+  const t = translator(locale);
+  return t(
+    `${withSubject(REPORT_NAMES.daily)} de ${reportDateLabel("daily", daily.key)}${daily.lead ? " · manchete" : ""}`,
+    `${SITE.subject} Daily, ${monthDayEn(daily.key)}${daily.lead ? " · Lead story" : ""}`,
+  );
 }
 
 /**
@@ -177,140 +156,44 @@ function dailyName(daily: NonNullable<SiteItemDetail["daily"]>): string {
  * tag that is a topic's own leads to the topic's page, not to a filtered list search engines are kept from,
  * and beside that topic's chip it is not repeated.
  */
-function tagChips(item: SiteItemDetail): Array<{ tag: string; to: string }> {
-  const shown = new Set(item.topics.map((t) => t.slug));
+function tagChips(item: SiteItemDetail, locale: Locale): Array<{ tag: string; label: string; to: string }> {
+  const shown = new Set(item.topics.map((topic) => topic.slug));
   return item.tags.flatMap((tag) => {
+    const label = displayTagIn(tag, locale);
+    if (!label) return [];
     const topic = item.tagTopics[tag];
     if (topic && shown.has(topic)) return [];
-    return [{ tag, to: topic ? `/topics/${topic}` : `/all?tag=${encodeURIComponent(tag)}` }];
+    return [{ tag, label, to: topic ? `/topics/${topic}` : `/all?tag=${encodeURIComponent(tag)}` }];
   });
-}
-
-async function shareOrCopy(item: Pick<SiteItemDetail, "id" | "title">): Promise<"shared" | "copied" | null> {
-  const url = `${siteUrl()}/items/${item.id}`;
-  try {
-    if (navigator.share && matchMedia("(pointer: coarse)").matches) {
-      await navigator.share({ title: item.title, url });
-      return "shared";
-    }
-    await copyText(`${item.title}\n${url}`);
-    return "copied";
-  } catch {
-    return null;
-  }
-}
-
-/** A short line over the page's foot, gone after a moment. */
-function useToast(): [string | null, (text: string) => void] {
-  const [toast, setToast] = useState<string | null>(null);
-  useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(null), 1600);
-    return () => clearTimeout(t);
-  }, [toast]);
-  return [toast, setToast];
-}
-
-function Toast({ text }: { text: string | null }) {
-  if (!text) return null;
-  return (
-    <div role="status" className="fixed bottom-[calc(80px+env(safe-area-inset-bottom))] left-1/2 z-50 -translate-x-1/2 rounded-full bg-ink px-4 py-2 text-[13px] text-bg shadow-[var(--shadow-pop)] lg:bottom-8">
-      {text}
-    </div>
-  );
 }
 
 export default function ItemPage() {
   const data = useLoaderData<typeof clientLoader>() as Loaded | Preview;
-  if (data.item) return <ItemView key={`${data.item.id}:${data.item.bodyLanguage}`} item={data.item} followups={data.followups} />;
+  if (data.item) return <ItemView key={data.item.id} item={data.item} followups={data.followups} />;
   return (
     <Suspense fallback={<ItemPreview preview={data.preview} />}>
       <Await resolve={data.detail} errorElement={<ItemGone />}>
-        {(loaded) => <ItemView key={`${loaded.item.id}:${loaded.item.bodyLanguage}`} item={loaded.item} followups={loaded.followups} />}
+        {(loaded) => <ItemView key={loaded.item.id} item={loaded.item} followups={loaded.followups} arrived />}
       </Await>
     </Suspense>
   );
 }
 
-/** Phones, while the article loads: what the card showed, in the article's own places. */
-function ItemPreview({ preview }: { preview: FeedItemSummary }) {
-  const [toast, setToast] = useToast();
-  const isX = preview.channel === "x" && !!preview.x;
-  // A post reads under its author; one that publishes a long X Article reads like an article, under its headline.
-  const isPost = isX && !preview.x!.article;
-  // Without a reliable date from the original, the card's time is when it was collected, and says so.
-  const shownAt = preview.publishedAt ?? preview.timelineAt;
-  return (
-    <div className="mx-auto max-w-[var(--page-max-reading)] pb-8">
-      <PhoneBar back={{ to: preview.selected ? "/" : "/all", label: preview.selected ? "Destaques" : "Tudo" }} title={isPost ? preview.x!.authorName : preview.title} />
-      <article className="pb-6 pt-3" aria-busy="true">
-        <div className={`flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[13px] text-ink-3 ${isPost ? "" : "mb-3"}`}>
-          <span className="font-semibold text-ink-2">{isX ? preview.x!.authorName : preview.source.name}</span>
-          {isX && <span>· @{preview.x!.handle} · X</span>}
-          <span>·</span>
-          {!preview.publishedAt && <span>Coletado em</span>}
-          <time dateTime={shownAt} className="mono">{fullDateTime(shownAt)}</time>
-          {preview.selected && <span className="ml-1">{preview.sameEvent ? <SameEventBadge /> : <SelectedBadge />}</span>}
-          {shownScore(preview.score) !== null && (
-            <span className="ml-1">
-              <ScoreLabel score={preview.score} />
-            </span>
-          )}
-        </div>
-        {!isPost && <h1 data-page-title="" className="text-[26px] font-bold leading-[1.38] tracking-[-0.01em] text-ink">{preview.title}</h1>}
-        {preview.summary && (
-          <section className={isPost ? "mt-4" : "mt-7"}>
-            <div className="mb-2 text-[12px] font-semibold text-accent">{isPost && preview.summary.replace(/\s+/g, " ").trim() === preview.title ? "Original" : "Resumo da IA"}</div>
-            <p className="text-[18px] leading-[1.7] text-ink"><MentionText runs={addressRuns(preview.summary)} /></p>
-          </section>
-        )}
-        {preview.reason && (
-          <section className="mt-6 border-t border-line pt-4">
-            <div className="mb-1 text-[12px] font-semibold text-ink-3">{ITEM_COPY.reasonLabel}</div>
-            <p className="text-[15px] leading-[1.75] text-ink-2">{preview.reason}</p>
-          </section>
-        )}
-        <div className="mt-9 space-y-3 border-t border-line pt-6" aria-hidden="true">
-          {[92, 100, 96, 88, 98, 64].map((w, i) => (
-            <div key={i} className="skeleton h-4" style={{ width: `${w}%` }} />
-          ))}
-        </div>
-      </article>
-      <ReaderToolbar
-        item={preview}
-        originalLabel={isX ? "Post original" : "Original"}
-        onShare={async () => {
-          if ((await shareOrCopy(preview)) === "copied") setToast("Link copiado");
-        }}
-      />
-      <Toast text={toast} />
-    </div>
-  );
+interface ItemActionSpec {
+  key: string;
+  label: string;
+  icon: (size: number) => ReactNode;
+  onSelect?: () => void;
+  href?: string;
+  download?: boolean;
+  /** Shown only in the desktop menu (phones already have Share on the bottom toolbar). */
+  menuOnly?: boolean;
 }
 
-/** The article could not load after the tap: gone (withdrawn, merged away), or the service is busy. */
-function ItemGone() {
-  const error = useAsyncError();
-  const revalidator = useRevalidator();
-  const gone = isRouteErrorResponse(error) && error.status === 404;
-  return (
-    <div className="mx-auto max-w-sm pb-8">
-      <PhoneBar back={{ to: "/", label: "Destaques" }} />
-      <div className="py-24 text-center">
-        <div className="text-[20px] font-bold text-ink">{gone ? "Conteúdo não encontrado" : "Não foi possível carregar"}</div>
-        <p className="mt-2 text-[13.5px] leading-relaxed text-ink-3">{gone ? "O link pode estar errado, ou este conteúdo foi retirado do ar." : "O serviço está ocupado; tente de novo daqui a pouco."}</p>
-        {!gone && (
-          <button type="button" onClick={() => void revalidator.revalidate()} className="mt-6 h-11 rounded-full border border-line-strong bg-surface px-5 text-[14px] font-medium text-ink-2 active:bg-bg-sunk">
-            Tentar de novo
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function ItemView({ item, followups }: Loaded) {
-  const navigate = useNavigate();
+/** `arrived`: shown in place of the phone's preview, its text fading in over the placeholder lines. */
+function ItemView({ item, followups, arrived = false }: Loaded & { arrived?: boolean }) {
+  const t = useT();
+  const locale = useLocale();
   const hasTranslation = item.hasTranslation;
   const lang = item.bodyLanguage;
   const [posterRequested, setPosterRequested] = useState(false);
@@ -319,21 +202,21 @@ function ItemView({ item, followups }: Loaded) {
   const [actionsOpen, setActionsOpen] = useState(false);
   const [toast, setToast] = useToast();
   useEffect(() => { markRead(item.id); }, [item.id]);
+  // Switched between 中文 and 原文, the new text fades in where the old one was while the bars, the toolbar and the
+  // place on the page stay; arriving at the article, it is just there.
+  const switched = useSwapped(lang);
   const closePoster = useCallback(() => setPosterOpen(false), []);
   const openPoster = () => {
     setPosterRequested(true);
     setPosterOpen(true);
   };
-  const share = async () => {
-    const r = await shareOrCopy(item);
-    if (r === "copied") setToast("Link copiado");
-  };
+  const share = () => void shareOrCopy(item, locale, setToast);
   const copyLink = async () => {
     try {
-      await copyText(`${siteUrl()}/items/${item.id}`);
-      setToast("Link copiado");
+      await copyText(`${siteUrl()}${localizePath(`/items/${item.id}`, locale)}`);
+      setToast(t("Link copiado", "Link copied"));
     } catch {
-      // clipboard unavailable
+      setToast(t("Não foi possível copiar", "Couldn't copy"), true);
     }
   };
   const copyMarkdown = async () => {
@@ -341,80 +224,96 @@ function ItemView({ item, followups }: Loaded) {
       const res = await fetch(`/items/${item.id}/markdown`);
       if (!res.ok) throw new Error(String(res.status));
       await copyText(await res.text());
-      setToast("Markdown copiado");
+      setToast(t("Markdown copiado", "Markdown copied"));
     } catch {
-      setToast("Não foi possível copiar; abra no navegador e exporte");
+      setToast(t("Não foi possível copiar; abra no navegador e exporte", "Couldn't copy. Open this page in a browser to export it."), true);
     }
   };
 
   const bodyHtml = lang === "zh" ? (item.body?.zh ?? item.body?.original) : (item.body?.original ?? item.body?.zh);
-  const bodyLabel = !item.body ? null : lang === "zh" && item.body.zhKind === "translation" ? "Texto · tradução da IA" : lang === "original" ? "Texto · original" : "Texto";
+  const bodyLabel = !item.body ? null : lang === "zh" && item.body.zhKind === "translation" ? t("Texto · tradução da IA", "Full text · AI translation") : lang === "original" ? t("Texto · original", "Full text · Original") : t("Texto", "Full text");
   const isX = item.channel === "x" && !!item.x;
   // A post reads under its author; one that publishes a long X Article reads like an article, under its headline.
   const isPost = isX && !item.x!.article;
   const byline = isX ? null : bylineOf(item.author, item.source.name);
   // Without a reliable date from the original, the time shown is when it was collected, labelled as such.
   const shownAt = item.publishedAt ?? item.discoveredAt;
-  const timeLabel = item.publishedAt ? "Publicado em" : "Coletado em";
+  const relative = useHydrated() ? timeAgo(shownAt, undefined, locale) : null;
+  const timeLabel = item.publishedAt ? t("Publicado em", "Published") : t("Coletado em", "Added");
   const summaryOnly = item.readingMode === "summary-only";
   const showOutline = item.outline.length >= 3;
-  const originalLabel = isX ? "Ver o post original no X" : "Abrir original";
+  const originalLabel = isX ? t("Ver o post original no X", "View on X") : t("Abrir original", "Open original");
 
   const related = item.relatedStories.filter((s) => s.publicId !== item.story?.publicId);
   const [summaryRuns] = useMemo(() => linkMentions([item.summary], item.mentions), [item.summary, item.mentions]);
-  const daily = item.daily && { to: `/daily/${item.daily.key}`, name: dailyName(item.daily) };
-  const tags = tagChips(item);
+  const daily = item.daily && { to: `/daily/${item.daily.key}`, name: dailyName(item.daily, locale) };
+  const tags = tagChips(item, locale);
+  const tagLinks = tags.slice(0, 8).map(({ tag, label, to }) => (
+    <Link key={tag} to={to} rel={to.startsWith("/all?") ? "nofollow" : undefined} className="chip">
+      #{label}
+    </Link>
+  ));
+  const reasonLabel = t(ITEM_COPY.reasonLabel, ENGLISH?.reasonLabel ?? ITEM_COPY.reasonLabel);
 
-  const back = () => {
-    if (window.history.state?.idx > 0) navigate(-1);
-    else navigate(item.selected ? "/" : "/all");
-  };
-  // In the left rail (a flex column) it keeps its own height and width.
+  // In the left rail (a flex column) it keeps its own height and width. Kept as a real link (BackLink) so
+  // middle-click / Cmd-click opens the parent list in a new tab while normal clicks follow browser history.
   const backButton = (
-    <button type="button" onClick={back} className="-ml-1.5 inline-flex h-8 shrink-0 items-center gap-1.5 self-start rounded-full px-1.5 text-[13px] text-ink-3 transition-colors hover:text-ink touch:h-11">
-      <IconArrowLeft size={16} /> Voltar
-    </button>
+    <BackLink
+      to={item.selected ? "/" : "/all"}
+      label={L("Voltar", "Back")}
+      showPrevious={false}
+      iconSize={16}
+      className="-ml-1.5 inline-flex h-8 shrink-0 items-center gap-1.5 self-start rounded-full px-1.5 text-ui-label text-ink-3 transition-colors hover:text-ink touch:h-11"
+    />
   );
+  // One source of truth for secondary article actions: desktop renders them in a dropdown menu, phones in a bottom sheet.
+  const itemActions: ItemActionSpec[] = [
+    ...(sharesBySheet() ? [{ key: "share", label: t("Compartilhar link", "Share link"), icon: (s: number) => <IconShare size={s} />, onSelect: share, menuOnly: true }] : []),
+    { key: "poster", label: t("Gerar imagem para compartilhar", "Share as image"), icon: (s) => <IconImage size={s} />, onSelect: openPoster },
+    { key: "copy", label: t("Copiar link", "Copy link"), icon: (s) => <IconCopy size={s} />, onSelect: () => void copyLink() },
+    ...(item.markdownAvailable
+      ? [inWeChat()
+        ? { key: "markdown", label: t("Copiar Markdown", "Copy as Markdown"), icon: (s: number) => <IconDownload size={s} />, onSelect: () => void copyMarkdown() }
+        : { key: "markdown", label: t("Exportar Markdown", "Export as Markdown"), icon: (s: number) => <IconDownload size={s} />, href: `/items/${item.id}/markdown`, download: true }]
+      : []),
+  ];
   const moreMenu = (
-    <Menu label="Mais ações" trigger={<IconMenu size={17} />}>
+    <Menu label={t("Mais ações", "More actions")} trigger={<IconMore size={18} />}>
       {(close) => (
         <>
-          <MenuItem icon={<IconShare size={15} />} onSelect={() => { close(); void share(); }}>Compartilhar link</MenuItem>
-          <MenuItem icon={<IconImage size={15} />} onSelect={() => { close(); openPoster(); }}>Gerar imagem para compartilhar</MenuItem>
-          <MenuItem icon={<IconCopy size={15} />} onSelect={() => { close(); void copyLink(); }}>Copiar link</MenuItem>
-          {item.markdownAvailable &&
-            (inWeChat() ? (
-              <MenuItem icon={<IconDownload size={15} />} onSelect={() => { close(); void copyMarkdown(); }}>Copiar Markdown</MenuItem>
-            ) : (
-              <MenuItem icon={<IconDownload size={15} />} href={`/items/${item.id}/markdown`} download onSelect={close}>
-                Exportar Markdown
-              </MenuItem>
-            ))}
+          {itemActions.map((a) => (
+            <MenuItem
+              key={a.key}
+              icon={a.icon(15)}
+              href={a.href}
+              download={a.download}
+              onSelect={() => {
+                close();
+                a.onSelect?.();
+              }}
+            >
+              {a.label}
+            </MenuItem>
+          ))}
         </>
       )}
     </Menu>
   );
-  // Phones: the same actions as a sheet from the bar (Compartilhar and Original are on the toolbar).
-  const phoneActions: ActionRow[] = [
-    { key: "poster", label: "Gerar imagem para compartilhar", icon: <IconImage size={20} />, onSelect: openPoster },
-    { key: "copy", label: "Copiar link", icon: <IconCopy size={20} />, onSelect: () => void copyLink() },
-    ...(item.markdownAvailable
-      ? [inWeChat()
-        ? { key: "markdown", label: "Copiar Markdown", icon: <IconDownload size={20} />, onSelect: () => void copyMarkdown() }
-        : { key: "markdown", label: "Exportar Markdown", icon: <IconDownload size={20} />, href: `/items/${item.id}/markdown`, download: true }]
-      : []),
-  ];
+  // Phones: the same actions as a sheet from the bar (分享 and 原文 are on the toolbar).
+  const phoneActions: ActionRow[] = itemActions
+    .filter((a) => !a.menuOnly)
+    .map(({ key, label, icon, onSelect, href, download }) => ({ key, label, icon: icon(20), onSelect, href, download }));
   const originalLink = (className: string) => (
     <a
       href={item.links.original}
       target="_blank"
       rel="noopener noreferrer"
-      className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-full border border-line-strong bg-surface px-3.5 text-[12.5px] font-medium text-ink-2 transition-colors hover:border-ink-4 hover:text-ink ${className}`}
+      className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-full border border-line-strong bg-surface px-3.5 text-ui-caption-lg font-medium text-ink-2 transition-colors hover:border-ink-4 hover:text-ink ${className}`}
     >
       {originalLabel} <IconExternal size={13} />
     </a>
   );
-  // Desktop actions head the right rail, one row as tall as Voltar at the head of the left one.
+  // Desktop actions head the right rail, one row as tall as 返回 at the head of the left one.
   const actions = (
     <div className="flex items-center gap-1">
       {originalLink("flex-1 touch:h-11")}
@@ -432,17 +331,17 @@ function ItemView({ item, followups }: Loaded) {
   // Rails: the piece's facts on the left (wide screens), the editor's notes on the right, the outline
   // under the facts (or under the notes when only the right rail shows).
   const facts = (
-    <RailSection title="Fonte">
-      <div className="text-[14px] font-semibold leading-snug text-ink">{isX ? item.x!.authorName : item.source.name}</div>
-      <div className="mt-1 text-[12.5px] leading-relaxed text-ink-3">
+    <RailSection title={t("Origem", "Source")}>
+      <div className="text-ui-body-sm font-semibold leading-snug text-ink">{isX ? item.x!.authorName : item.source.name}</div>
+      <div className="mt-1 text-ui-caption-lg leading-relaxed text-ink-3">
         {isX ? `@${item.x!.handle} · X` : byline ?? hostOf(item.links.original)}
       </div>
-      <div className="mt-3 text-[12px] text-ink-4">{timeLabel}</div>
-      <time dateTime={shownAt} className="mono mt-0.5 block text-[12.5px] text-ink-2">
+      <div className="mt-3 text-ui-caption text-ink-4">{timeLabel}</div>
+      <time dateTime={shownAt} className="mono mt-0.5 block text-ui-caption-lg text-ink-2">
         {fullDateTime(shownAt)}
       </time>
-      <div className="mt-0.5 text-[12px] text-ink-4 empty:hidden" suppressHydrationWarning>
-        {timeAgo(shownAt)}
+      <div className="mt-0.5 text-ui-caption text-ink-4 empty:hidden">
+        {relative}
       </div>
     </RailSection>
   );
@@ -450,15 +349,15 @@ function ItemView({ item, followups }: Loaded) {
   const notes = (
     <>
       {item.reason && !summaryOnly ? (
-        <RailSection title={ITEM_COPY.reasonLabel}>
+        <RailSection title={reasonLabel}>
           {verdict && <div className="mb-3">{verdict}</div>}
-          <p className="text-[13.5px] leading-[1.8] text-ink-2">{item.reason}</p>
+          <p className="text-ui-label-lg leading-[1.8] text-ink-2">{item.reason}</p>
         </RailSection>
       ) : (
-        verdict && <RailSection title={shownScore(item.score) !== null ? "Nota da IA" : undefined}>{verdict}</RailSection>
+        verdict && <RailSection title={shownScore(item.score) !== null ? t("Nota IA", "AI score") : undefined}>{verdict}</RailSection>
       )}
       {daily && (
-        <RailSection title="Incluído em">
+        <RailSection title={t("Incluído em", "Featured in")}>
           <div className="flex flex-wrap gap-1.5">
             <Link viewTransition to={daily.to} className="chip">
               {daily.name}
@@ -467,24 +366,16 @@ function ItemView({ item, followups }: Loaded) {
         </RailSection>
       )}
       {item.topics.length > 0 && (
-        <RailSection title="Temas">
-          <div className="flex flex-wrap gap-1.5">
-            {item.topics.map((t) => (
-              <Link viewTransition key={t.slug} to={`/topics/${t.slug}`} className="chip">
-                {t.name}
-              </Link>
-            ))}
+        <RailSection title={t("Temas", "Topics")}>
+          <div className="flex flex-wrap gap-1.5 touch:gap-y-4.5">
+            <TopicLinks topics={item.topics} />
           </div>
         </RailSection>
       )}
       {tags.length > 0 && (
-        <RailSection title="Tags">
-          <div className="flex flex-wrap gap-1.5">
-            {tags.slice(0, 8).map(({ tag, to }) => (
-              <Link key={tag} to={to} className="chip">
-                #{tag}
-              </Link>
-            ))}
+        <RailSection title={t("Tags", "Tags")}>
+          <div className="flex flex-wrap gap-1.5 touch:gap-y-4.5">
+            {tagLinks}
           </div>
         </RailSection>
       )}
@@ -497,10 +388,10 @@ function ItemView({ item, followups }: Loaded) {
 
       {/* Phones: back to where the reader came from, the title once it has scrolled away, more actions. */}
       <PhoneBar
-        back={{ to: item.selected ? "/" : "/all", label: item.selected ? "Destaques" : "Tudo" }}
+        back={{ to: item.selected ? "/" : "/all", label: item.selected ? t("Destaques", "Top Picks") : t("Tudo", "All") }}
         title={isPost ? item.x!.authorName : item.title}
         actions={
-          <BarButton label="Mais ações" onClick={() => setActionsOpen(true)}>
+          <BarButton label={t("Mais ações", "More actions")} onClick={() => setActionsOpen(true)}>
             <IconMore size={22} />
           </BarButton>
         }
@@ -523,14 +414,14 @@ function ItemView({ item, followups }: Loaded) {
           </>
         }
       >
-        {/* Between lg and 2xl the left rail is hidden: Voltar stays at the top while reading, as on the original site.
+        {/* Between lg and 2xl the left rail is hidden: 返回 stays at the top while reading, as on the original site.
             Below side the right rail is hidden too, and its actions and the outline join Voltar. */}
         <div className="sticky top-0 z-20 -mx-2 hidden items-center justify-between gap-3 bg-bg/95 px-2 py-1.5 backdrop-blur lg:flex 2xl:hidden">
           {backButton}
           <div className="flex items-center gap-1 side:hidden">
             {showOutline && (
-              <button type="button" onClick={() => setOutlineOpen(true)} className="inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium text-ink-3 transition-colors hover:bg-bg-sunk hover:text-ink touch:h-11">
-                <IconList size={15} /> Sumário
+              <button type="button" onClick={() => setOutlineOpen(true)} className="inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-ui-caption-lg font-medium text-ink-3 transition-colors hover:bg-bg-sunk hover:text-ink touch:h-11">
+                <IconList size={15} />{t(" Sumário", " Contents")}
               </button>
             )}
             {originalLink("touch:h-11")}
@@ -539,14 +430,14 @@ function ItemView({ item, followups }: Loaded) {
           </div>
         </div>
         <article className="pb-6 pt-3 lg:pt-2 2xl:pt-1">
-          <div className={`flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[13px] text-ink-3 2xl:hidden ${isPost ? "" : "mb-3"}`}>
+          <div className={`flex flex-wrap items-center gap-x-1.5 gap-y-1 text-ui-label text-ink-3 2xl:hidden ${isPost ? "" : "mb-3"}`}>
             <span className="font-semibold text-ink-2">{isX ? item.x!.authorName : item.source.name}</span>
             {isX && <span>· @{item.x!.handle} · X</span>}
             {byline && <span>· {byline}</span>}
             <span>·</span>
-            {!item.publishedAt && <span>Coletado em</span>}
+            {!item.publishedAt && <span>{t("Coletado em", "Added")}</span>}
             <time dateTime={shownAt} className="mono">{fullDateTime(shownAt)}</time>
-            <span className="empty:hidden" suppressHydrationWarning>{timeAgo(shownAt) && `· ${timeAgo(shownAt)}`}</span>
+            <span className="empty:hidden">{relative && `· ${relative}`}</span>
             {item.selected && (
               <span className="ml-1 side:hidden">
                 {item.sameEvent ? <SameEventBadge /> : <SelectedBadge />}
@@ -558,28 +449,28 @@ function ItemView({ item, followups }: Loaded) {
               </span>
             )}
           </div>
-          {!isPost && <h1 data-page-title="" className="text-[26px] font-bold leading-[1.38] tracking-[-0.01em] text-ink lg:text-[32px] lg:leading-[1.34] xl:text-[36px] xl:leading-[1.3]">{item.title}</h1>}
-          {!isPost && item.originalTitle && <p className="mt-2.5 text-[14px] leading-relaxed text-ink-4">{item.originalTitle}</p>}
+          {isPost ? <h1 className="sr-only">{item.title}</h1> : <h1 data-page-title="" className="text-ui-title-2 font-bold leading-[1.38] tracking-[-0.01em] text-ink lg:text-ui-title-6 lg:leading-[1.34] xl:text-ui-display-2 xl:leading-[1.3]">{item.title}</h1>}
+          {!isPost && item.originalTitle && <p className="mt-2.5 text-ui-body-sm leading-relaxed text-ink-4">{item.originalTitle}</p>}
 
           {item.summary && (!isPost || item.summary.replace(/\s+/g, " ").trim() !== item.title) && (
             <section className={isPost ? "mt-4" : "mt-7 xl:mt-8"}>
-              <div className="mb-2 text-[12px] font-semibold text-accent">{summaryOnly ? "Resumo" : "Resumo da IA"}</div>
-              <p className="text-[18px] leading-[1.7] text-ink xl:text-[20px] xl:leading-[1.7]"><MentionText runs={summaryRuns} /></p>
+              <div className="mb-2 text-ui-caption font-semibold text-accent">{summaryOnly ? t("Resumo", "Summary") : t("Resumo da IA", "AI brief")}</div>
+              <p className="text-ui-heading-sm leading-[1.7] text-ink xl:text-ui-heading xl:leading-[1.7]"><MentionText runs={summaryRuns} /></p>
             </section>
           )}
 
           {item.reason && !summaryOnly && (
             <section className="mt-6 border-t border-line pt-4 side:hidden">
-              <div className="mb-1 text-[12px] font-semibold text-ink-3">{ITEM_COPY.reasonLabel}</div>
-              <p className="text-[15px] leading-[1.75] text-ink-2">{item.reason}</p>
+              <div className="mb-1 text-ui-caption font-semibold text-ink-3">{reasonLabel}</div>
+              <p className="text-ui-body leading-[1.75] text-ink-2">{item.reason}</p>
             </section>
           )}
 
           {item.sameEvent && (
-            <p className="mt-5 text-[13px] leading-relaxed text-ink-4">
-              Sobre o mesmo assunto, o destaque escolhido foi
+            <p className="mt-5 text-ui-label leading-relaxed text-ink-4">
+              {t("Sobre o mesmo assunto, o destaque escolhido foi", "Same story in Top Picks: ")}
               <Link viewTransition to={`/items/${item.sameEvent.id}`} className="text-ink-3 transition-colors hover:text-accent">
-                "{item.sameEvent.title}"
+                {t(<>“{item.sameEvent.title}”</>, <>“{item.sameEvent.title}”</>)}
               </Link>
             </p>
           )}
@@ -591,37 +482,39 @@ function ItemView({ item, followups }: Loaded) {
             </div>
           )}
 
-          {summaryOnly && <p className="mt-7 rounded-control bg-bg-sunk px-4 py-3 text-[13.5px] leading-relaxed text-ink-3">Aqui mostramos só o resumo e o link do original.</p>}
+          {summaryOnly && <p className="mt-7 rounded-control bg-bg-sunk px-4 py-3 text-ui-label-lg leading-relaxed text-ink-3">{t("Aqui mostramos só o resumo e o link do original.", "Only a summary and a link to the original are available here.")}</p>}
 
           {item.body && bodyHtml && (
             <section className="mt-9 border-t border-line pt-4 xl:mt-10">
               <div className="mb-6 flex items-center justify-between gap-3">
-                <span className="text-[12px] text-ink-4">{bodyLabel}</span>
+                <span className="text-ui-caption text-ink-4">{bodyLabel}</span>
                 {hasTranslation && (
                   <PillTabs
                     size="xs"
                     layoutId="item-body-lang"
-                    label="Idioma do texto"
+                    label={t("Idioma do texto", "Full text language")}
                     active={lang}
                     items={[
-                      { key: "zh", label: "Português", prefetchOnPress: true, replace: true, to: `/items/${item.id}` },
-                      { key: "original", label: "Original", prefetchOnPress: true, replace: true, to: `/items/${item.id}/original` },
+                      { key: "zh", label: t("Português", "Chinese"), prefetchOnPress: true, replace: true, to: `/items/${item.id}` },
+                      { key: "original", label: t("Original", "Original"), prefetchOnPress: true, replace: true, to: `/items/${item.id}/original` },
                     ]}
                   />
                 )}
               </div>
               {hasTranslation && lang === "zh" && !item.body.complete && (
-                <p className="mb-5 rounded-control bg-bg-sunk px-3 py-2 text-[13px] text-ink-3">A tradução ainda está incompleta; para o texto completo, mude para o original.</p>
+                <p className="mb-5 rounded-control bg-bg-sunk px-3 py-2 text-ui-label text-ink-3">{t("A tradução ainda está incompleta; para o texto completo, mude para o original.", "The translation isn't complete yet. Switch to the original for the full text.")}</p>
               )}
-              <ArticleBody html={bodyHtml} />
+              <div key={lang} className={switched || arrived ? "anim-fade-in" : undefined}>
+                <ArticleBody html={bodyHtml} />
+              </div>
             </section>
           )}
 
           {isX && item.x!.media.length > 0 && <MediaGallery media={item.x!.media} postUrl={item.links.original} />}
           {isX && item.x!.quoted?.html && <QuotedPost quoted={item.x!.quoted} original={lang === "original"} />}
 
-          <p className="mt-8 text-[13px] text-ink-4">
-            Fonte:
+          <p className="mt-8 text-ui-label text-ink-4">
+            {t("Fonte:", "Source: ")}
             <a href={item.links.original} target="_blank" rel="noopener noreferrer" className="text-ink-3 hover:text-accent">
               {isX ? item.x!.authorName : item.source.name}
             </a>
@@ -629,22 +522,14 @@ function ItemView({ item, followups }: Loaded) {
           </p>
 
           {(daily || item.topics.length > 0 || tags.length > 0) && (
-            <div className="mt-4 flex flex-wrap gap-1.5 side:hidden">
+            <div className="mt-4 flex flex-wrap gap-1.5 side:hidden touch:gap-y-4.5">
               {daily && (
                 <Link viewTransition to={daily.to} className="chip">
-                  Incluído em {daily.name}
+                  {t(<>Incluído em {daily.name}</>, <>Featured in {daily.name}</>)}
                 </Link>
               )}
-              {item.topics.map((t) => (
-                <Link viewTransition key={t.slug} to={`/topics/${t.slug}`} className="chip">
-                  {t.name}
-                </Link>
-              ))}
-              {tags.slice(0, 6).map(({ tag, to }) => (
-                <Link key={tag} to={to} className="chip">
-                  #{tag}
-                </Link>
-              ))}
+              <TopicLinks topics={item.topics} />
+              {tagLinks.slice(0, 6)}
             </div>
           )}
 
@@ -652,11 +537,11 @@ function ItemView({ item, followups }: Loaded) {
 
           {related.length > 0 && (
             <section className="mt-8">
-              <h2 className="mb-2 text-[14px] font-semibold text-ink">Eventos relacionados</h2>
+              <h2 className="mb-2 text-ui-body-sm font-semibold text-ink">{t("Eventos relacionados", "Related stories")}</h2>
               <ul className="divide-y divide-line-soft">
                 {related.map((s) => (
                   <li key={s.publicId}>
-                    <Link viewTransition to={`/story/${s.publicId}`} className="block py-2.5 text-[14px] text-ink-2 hover:text-accent">
+                    <Link viewTransition to={`/story/${s.publicId}`} className="block py-2.5 text-ui-body-sm text-ink-2 hover:text-accent">
                       {s.title}
                     </Link>
                   </li>
@@ -670,9 +555,9 @@ function ItemView({ item, followups }: Loaded) {
       <ReaderToolbar
         item={item}
         originalUrl={item.links.original}
-        originalLabel={isX ? "Post original" : "Original"}
+        originalLabel={isX ? t("Post original", "View on X") : t("Original", "Original")}
         onOutline={showOutline ? () => setOutlineOpen(true) : undefined}
-        onShare={() => void share()}
+        onShare={share}
       />
       {showOutline && <OutlineSheet open={outlineOpen} onClose={() => setOutlineOpen(false)} outline={item.outline} />}
       <ActionsSheet open={actionsOpen} onClose={() => setActionsOpen(false)} rows={phoneActions} />

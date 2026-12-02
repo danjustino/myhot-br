@@ -1,15 +1,16 @@
 // Site navigation in one place: the desktop sidebar's sections and the phone tab bar's tabs, the engine's
-// and the site's modules'.
+// and the site's modules'. An English page leads only to pages that have an English edition.
 import type { ReactNode } from "react";
-import { NAV, subjectAfter, withSubject } from "@aihot/site";
+import { NAV, SITE, subjectAfter, withSubject } from "@aihot/site";
 import { webModules } from "../../site-modules";
+import { L, hasEnglish, type Locale, type Phrase, type Text } from "../../lib/i18n";
 import {
-  IconBolt, IconBookmark, IconDoc, IconFlame, IconGrid, IconHeart, IconHistory, IconList, IconMessage, IconPlug, IconUser,
+  IconBolt, IconBookmark, IconDoc, IconFlame, IconGrid, IconHeart, IconList, IconMessage, IconPlug, IconSparkles, IconUser,
 } from "../icons";
 
 export interface NavItem {
   to: string;
-  label: string;
+  label: Text;
   icon: (p: { size?: number }) => ReactNode;
   /** Match the path exactly (the home page). */
   end?: boolean;
@@ -19,65 +20,82 @@ export interface NavItem {
   changelog?: boolean;
 }
 
-const SECTIONS: Array<{ title: string; items: NavItem[] }> = [
+/** A sidebar section; one without a title sits apart by a line (the last one: "更多" there would name the 更多 menu below it). */
+interface Section { key: string; title?: Text; items: NavItem[] }
+
+const SECTIONS: Section[] = [
   {
-    title: "Conteúdo",
+    key: "content",
+    title: L("Conteúdo", "News"),
     items: [
-      { to: "/", label: "Destaques", icon: IconBolt, end: true },
-      { to: "/all", label: subjectAfter("Todas as", "notícias"), icon: IconList },
-      { to: "/hot", label: "Em alta", icon: IconFlame },
-      { to: "/daily", label: withSubject("Resumo diário"), icon: IconDoc, covers: ["/weekly", "/monthly"] },
-      { to: "/topics", label: "Temas", icon: IconGrid },
-      { to: "/starred", label: "Salvos", icon: IconBookmark },
+      { to: "/", label: L("Destaques", "Top Picks"), icon: IconBolt, end: true },
+      { to: "/all", label: L(subjectAfter("Tudo", "Notícias"), `All ${SITE.subject} News`), icon: IconList },
+      { to: "/hot", label: L("Em alta", "Trending"), icon: IconFlame },
+      { to: "/daily", label: L(withSubject("Resumo diário"), `${SITE.subject} Daily`), icon: IconDoc, covers: ["/weekly", "/monthly"] },
+      { to: "/topics", label: L("Temas", "Topics"), icon: IconGrid },
+      { to: "/starred", label: L("Salvos", "Saved"), icon: IconBookmark },
     ],
   },
   {
-    title: "Mais",
+    key: "more",
     items: [
-      { to: "/agent", label: "Integração com agentes", icon: IconPlug },
-      { to: "/about", label: "Sobre", icon: IconHeart },
-      { to: "/changelog", label: "Novidades do site", icon: IconHistory, changelog: true },
-      { to: "/feedback", label: "Feedback", icon: IconMessage },
+      { to: "/agent", label: L("Integração com agentes", "For Agents"), icon: IconPlug },
+      { to: "/about", label: L("Sobre", "About"), icon: IconHeart },
+      { to: "/changelog", label: L("Novidades do site", "Changelog"), icon: IconSparkles, changelog: true },
+      { to: "/feedback", label: L("Feedback", "Feedback"), icon: IconMessage },
     ],
   },
 ];
 
 /** Whether an engine page is a way in from the navigation (site.ts NAV.hidden); a hidden page still opens. */
-export const inNav = (to: string) => !(NAV.hidden as readonly string[]).includes(to);
+const inNav = (to: string) => !(NAV.hidden as readonly string[]).includes(to);
+export const topicsInNav = inNav("/topics");
+export const hotInNav = inNav("/hot");
+
+/** A section's title as the site writes it: what modules name a shared section by. */
+const chinese = (text: Text) => (typeof text === "string" ? text : text.zh);
+
+/** Whether the navigation of a page in this language leads to `to`: an English page only to English editions. */
+const inLanguage = (to: string, locale: Locale) => locale === "zh" || hasEnglish(to);
 
 const UP = {
-  "/hot": { name: "Em alta", back: "Em alta", tab: "hot" },
-  "/topics": { name: "Temas", back: "Todos os temas", tab: "me" },
+  "/hot": { name: L("Em alta", "Trending"), back: L("Em alta", "Trending"), tab: "hot" },
+  "/topics": { name: L("Temas", "Topics"), back: L("Todos os temas", "All topics"), tab: "me" },
 } as const;
 
 /**
- * Where pages under a navigation entry lead back up to: the entry, or Destaques in its place while the site hides
- * it. `name` is for breadcrumbs and desktop back links (Em alta), `back` for the phone bar (Em alta), `tab` the
+ * Where pages under a navigation entry lead back up to: the entry, or 精选 in its place while the site hides
+ * it. `name` is for breadcrumbs and desktop back links (热点榜), `back` for the phone bar (热点), `tab` the
  * phone tab it sits under, `crumbs` its breadcrumb after the site's home.
  */
-export function navUp(entry: keyof typeof UP): { to: string; name: string; back: string; tab: TabKey; crumbs: Array<{ name: string; path: string }> } {
-  if (!inNav(entry)) return { to: "/", name: "Destaques", back: "Destaques", tab: "featured", crumbs: [] };
+export function navUp(entry: keyof typeof UP): { to: string; name: Phrase; back: Phrase; tab: TabKey; crumbs: Array<{ name: Phrase; path: string }> } {
+  if (!inNav(entry)) return { to: "/", name: L("Destaques", "Top Picks"), back: L("Destaques", "Top Picks"), tab: "featured", crumbs: [] };
   return { to: entry, ...UP[entry], crumbs: [{ name: UP[entry].name, path: entry }] };
 }
 
 /**
- * The sidebar: the engine's sections with the modules' between Conteúdo and Mais; a module naming a section
- * that is already there adds to it.
+ * The sidebar: the engine's sections with the modules' between 内容 and the last one; a module naming a section
+ * that is already there adds to it. A section takes its title from the first module with an entry in it here.
  */
-export function sidebar(): Array<{ title: string; items: NavItem[] }> {
+export function sidebar(locale: Locale): Section[] {
+  const shown = (items: readonly NavItem[]) => items.filter((i) => inNav(i.to) && inLanguage(i.to, locale));
   const [content, ...rest] = SECTIONS;
   const more = rest.pop()!;
-  const sections = [content!, ...rest].map((s) => ({ ...s, items: s.items.filter((i) => inNav(i.to)) }));
+  const sections = [content!, ...rest].map((s) => ({ ...s, items: shown(s.items) }));
   for (const m of webModules()) {
     if (!m.sidebar) continue;
-    const section = sections.find((s) => s.title === m.sidebar!.section);
-    if (section) section.items.push(...m.sidebar.items);
-    else sections.push({ title: m.sidebar.section, items: [...m.sidebar.items] });
+    const items = shown(m.sidebar.items);
+    if (!items.length) continue;
+    const title = chinese(m.sidebar.section);
+    const sectionKey = m.sidebar.sectionKey ?? title;
+    const section = sections.find((s) => s.key === sectionKey || (s.title && chinese(s.title) === title));
+    if (section) section.items.push(...items);
+    else sections.push({ key: sectionKey, title: m.sidebar.section, items });
   }
-  return [...sections, more];
+  return [...sections, { ...more, items: shown(more.items) }];
 }
 
-/** A sidebar entry is lit on its pages and the ones it covers (Resumo also covers weekly and monthly reports). */
+/** A sidebar entry is lit on its pages and the ones it covers (日报 also covers weekly and monthly reports). */
 export function sidebarIsActive(item: Pick<NavItem, "to" | "end" | "covers">, pathname: string): boolean {
   if (item.end) return pathname === item.to;
   return [item.to, ...(item.covers ?? [])].some((to) => pathname === to || pathname.startsWith(`${to}/`));
@@ -96,8 +114,8 @@ export function activeSidebarItem(items: readonly NavItem[], pathname: string): 
 }
 
 /**
- * The phone tab bar: Tudo lives beside Destaques as a switch, Em alta and Resumo are tabs, and "Meu" at /more holds
- * Salvos, Aparência, the tools and the site's own pages. Which tab a page sits under is declared by the page
+ * The phone tab bar: 全部 lives beside 精选 as a switch, 热点 and 日报 are tabs, and "我的" at /more holds
+ * 收藏, 外观, the tools and the site's own pages. Which tab a page sits under is declared by the page
  * itself (components/shell/screens.ts).
  */
 export type TabKey =
@@ -111,7 +129,7 @@ export type TabKey =
 export interface Tab {
   key: TabKey;
   to: string;
-  label: string;
+  label: Text;
   icon: (p: { size?: number }) => ReactNode;
   /** As NavItem.covers. */
   covers?: string[];
@@ -119,29 +137,30 @@ export interface Tab {
 }
 
 const ENGINE_TABS: Tab[] = [
-  { key: "featured", to: "/", label: "Destaques", icon: IconBolt },
-  { key: "hot", to: "/hot", label: "Em alta", icon: IconFlame },
-  { key: "daily", to: "/daily", label: "Resumo", icon: IconDoc, covers: ["/weekly", "/monthly"] },
-  { key: "me", to: "/more", label: "Meu", icon: IconUser, changelog: true },
+  { key: "featured", to: "/", label: L("Destaques", "Top Picks"), icon: IconBolt },
+  { key: "hot", to: "/hot", label: L("Em alta", "Trending"), icon: IconFlame },
+  { key: "daily", to: "/daily", label: L("Resumo diário", "Daily"), icon: IconDoc, covers: ["/weekly", "/monthly"] },
+  { key: "me", to: "/more", label: L("Meu", "Me"), icon: IconUser, changelog: true },
 ];
 
-/** The tab bar: the engine's, the modules' before Meu. */
-export function tabs(): Tab[] {
-  return [...ENGINE_TABS.slice(0, -1).filter((t) => inNav(t.to)), ...webModules().flatMap((m) => m.tabs ?? []), ENGINE_TABS.at(-1)!];
+/** The tab bar: the engine's, the modules' before 我的. */
+export function tabs(locale: Locale): Tab[] {
+  const modules = webModules().flatMap((m) => m.tabs ?? []).filter((t) => inLanguage(t.to, locale));
+  return [...ENGINE_TABS.slice(0, -1).filter((t) => inNav(t.to)), ...modules, ENGINE_TABS.at(-1)!];
 }
 
 /**
  * The rail that stands in for the sidebar on narrow desktops (unfolded foldables, tablets upright): the
- * tabs, with Tudo after Destaques since desktop pages have no Destaques | Tudo switch.
+ * tabs, with 全部 after 精选 since desktop pages have no 精选 | 全部 switch.
  */
-export function rail(): Tab[] {
-  const all = tabs();
+export function rail(locale: Locale): Tab[] {
+  const all = tabs(locale);
   if (!inNav("/all")) return all;
   const at = all.findIndex((t) => t.key === "featured") + 1;
-  return [...all.slice(0, at), { key: "all", to: "/all", label: "Tudo", icon: IconList }, ...all.slice(at)];
+  return [...all.slice(0, at), { key: "all", to: "/all", label: L("Tudo", "All"), icon: IconList }, ...all.slice(at)];
 }
 
-/** A rail entry is lit on its pages; Meu also on the pages that sit under it on phones. */
+/** A rail entry is lit on its pages; 我的 also on the pages that sit under it on phones. */
 export function railIsActive(tab: Tab, pathname: string, screenTab: TabKey | undefined): boolean {
   if (tab.key === "me") return pathname === tab.to || screenTab === "me";
   return sidebarIsActive({ to: tab.to, end: tab.to === "/", covers: tab.covers }, pathname);

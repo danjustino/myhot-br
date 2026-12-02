@@ -1,13 +1,13 @@
 // v1 items and the selected sync (snapshot + changes), read from the same public read layer.
-import type { PublicApiCategoryKey } from "@aihot/contracts/taxonomy";
+import { ARTICLE_ID_PATTERN, type PublicApiCategoryKey } from "@aihot/contracts/taxonomy";
 import { sql, type Db } from "../db.ts";
 import { decodeCursor, encodeCursor, InvalidCursorError, queryBinding } from "../lib/cursor.ts";
 import { newShortId } from "../lib/ids.ts";
-import { publicCategoryCondition, API_ITEM_COLUMNS, API_ITEM_FROM, type ApiItemRow } from "./items.ts";
+import { publicCategoryCondition, API_ITEM_COLUMNS, API_ITEM_FROM, rowToV1, type V1ItemPayload, type ApiItemRow } from "./items.ts";
 import { browsedCondition, listedCondition, seatedCondition } from "./scope.ts";
-import { publicMatchCondition, searchTerms, withSearchCapacity } from "./pool.ts";
+import { searchTerms, withSearchCapacity } from "./pool.ts";
+import { searchV1Ids } from "./search-index.ts";
 import { sharedSearch } from "../lib/cache.ts";
-import { v1Payload, type V1ItemPayload } from "./publish.ts";
 
 export interface V1ItemsQuery {
   mode: "selected" | "all";
@@ -26,14 +26,6 @@ export interface V1ItemsResult {
   page: { count: number; hasMore: boolean; nextCursor: string | null };
 }
 
-export function rowToV1(row: ApiItemRow): V1ItemPayload {
-  return v1Payload({
-    articleId: row.id, title: row.title, originalTitle: row.original_title, summary: row.summary, sourceName: row.source_name,
-    url: row.url, publishedAt: row.published_at, discoveredAt: row.discovered_at, category: row.category,
-    score: row.score === null ? null : Number(row.score), selected: row.selected, reason: row.reason,
-  });
-}
-
 /** Search callers across HTTP and tools share one read. */
 export const v1Items = sharedSearch(
   (q: V1ItemsQuery) => JSON.stringify([q.mode, q.window, q.by, q.category, q.q, q.limit, q.cursor]),
@@ -50,7 +42,7 @@ async function queryItems(query: V1ItemsQuery, now: Date): Promise<V1ItemsResult
   if (query.cursor) {
     const c = decodeCursor<{ a: number; i: string; c: string }>("it3", query.cursor);
     if (c.c !== binding || !Number.isSafeInteger(c.a) || !Number.isFinite(new Date(c.a).getTime())
-      || typeof c.i !== "string" || !/^[a-zA-Z0-9_-]{1,80}$/.test(c.i)) throw new InvalidCursorError("cursor does not belong to this query");
+      || typeof c.i !== "string" || !ARTICLE_ID_PATTERN.test(c.i)) throw new InvalidCursorError("cursor does not belong to this query");
     // The rolling window slid past the anchor: tell the client instead of returning an empty page.
     if (c.a < windowStart.getTime()) throw new InvalidCursorError("the rolling window moved past this cursor");
     after = { a: c.a, i: c.i };
@@ -58,13 +50,37 @@ async function queryItems(query: V1ItemsQuery, now: Date): Promise<V1ItemsResult
   const scope = query.mode === "selected" ? seatedCondition(now) : query.q ? listedCondition(now) : browsedCondition(now);
   const terms = query.q ? searchTerms(query.q) : [];
 
-  const run = (db: Db) => db<(ApiItemRow & { sort_at: Date })[]>`
-    SELECT ${API_ITEM_COLUMNS}, ${sortCol} AS sort_at ${API_ITEM_FROM}
-    WHERE ${scope} ${publicCategoryCondition(query.category)} ${publicMatchCondition(terms)}
-      AND ${sortCol} >= ${windowStart} AND ${sortCol} <= ${now}
-      ${after ? sql`AND (${sortCol}, p.article_id) < (${new Date(after.a)}, ${after.i})` : sql``}
-    ORDER BY ${sortCol} DESC, p.article_id DESC
-    LIMIT ${query.limit + 1}`;
+  const run = async (db: Db) => {
+    if (terms.length > 0) {
+      const ids = await searchV1Ids(db, {
+        mode: query.mode,
+        by: query.by,
+        category: query.category,
+        terms,
+        windowStartMs: windowStart.getTime(),
+        nowMs: now.getTime(),
+        after,
+        limit: query.limit + 1,
+      });
+      if (ids.length === 0) return [];
+      const fetched = await db<(ApiItemRow & { sort_at: Date })[]>`
+        SELECT ${API_ITEM_COLUMNS}, ${sortCol} AS sort_at ${API_ITEM_FROM}
+        WHERE p.article_id = ANY(${ids}::text[]) AND ${scope} ${publicCategoryCondition(query.category)}
+          AND ${sortCol} >= ${windowStart} AND ${sortCol} <= ${now}`;
+      const byId = new Map(fetched.map((r) => [r.id, r]));
+      return ids.flatMap((id) => {
+        const row = byId.get(id);
+        return row ? [row] : [];
+      });
+    }
+    return db<(ApiItemRow & { sort_at: Date })[]>`
+      SELECT ${API_ITEM_COLUMNS}, ${sortCol} AS sort_at ${API_ITEM_FROM}
+      WHERE ${scope} ${publicCategoryCondition(query.category)}
+        AND ${sortCol} >= ${windowStart} AND ${sortCol} <= ${now}
+        ${after ? sql`AND (${sortCol}, p.article_id) < (${new Date(after.a)}, ${after.i})` : sql``}
+      ORDER BY ${sortCol} DESC, p.article_id DESC
+      LIMIT ${query.limit + 1}`;
+  };
   const rows = terms.length ? await withSearchCapacity(run) : await run(sql);
 
   const page = rows.slice(0, query.limit);
@@ -147,7 +163,7 @@ export async function selectedSnapshot(q: SnapshotQuery, now = new Date()) {
       throw new SnapshotRequiredError("unreadable snapshot page token");
     }
     if (p.k !== "page" || p.e !== epoch || (p.f !== "default" && p.f !== "minimal") || !isWatermark(p.w)
-      || typeof p.a !== "string" || !/^[a-zA-Z0-9_-]{1,80}$/.test(p.a)
+      || typeof p.a !== "string" || !ARTICLE_ID_PATTERN.test(p.a)
       || typeof p.t !== "string" || !Number.isFinite(Date.parse(p.t))) {
       throw new SnapshotRequiredError("page token does not match this snapshot");
     }

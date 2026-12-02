@@ -15,7 +15,7 @@ export function headers() {
 }
 
 export function meta() {
-  return pageMeta({ title: "Privacidade", description: POLICY.privacy.description, path: "/privacy", image: "/og/pages/privacy.png" });
+  return pageMeta({ locale: "zh", title: "Privacidade", description: POLICY.privacy.description, path: "/privacy", image: "/og/pages/privacy.png" });
 }
 
 export default function PrivacyPage() {
@@ -24,7 +24,7 @@ export default function PrivacyPage() {
       doc={PRIVACY.doc}
       rendered={PRIVACY.rendered}
       eyebrow={SITE.name}
-      footer={<LegalFooterLinks links={[{ to: "/terms", label: POLICY.terms.name }, { to: "/feedback", label: "Feedback" }]} note={`Privacidade ${PRIVACY.doc.meta["Versão"] ?? ""} · ${PRIVACY.doc.meta["Vigência"] ?? ""}`} />}
+      footer={<LegalFooterLinks links={[{ to: "/terms", label: POLICY.terms.name }, { to: "/feedback", label: "página de feedback" }]} note={`Privacidade ${PRIVACY.doc.meta["Versão"] ?? ""} · ${PRIVACY.doc.meta["Vigência"] ?? ""}`} />}
     />
   );
 }

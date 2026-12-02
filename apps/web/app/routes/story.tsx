@@ -1,28 +1,32 @@
+import { TopicLinks } from "../components/ui/TopicLinks";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { IntentLink } from "../components/ui/IntentLink";
-import { Link, useLoaderData, useLocation } from "react-router";
+import { useLoaderData, useLocation } from "react-router";
 import type { Route } from "./+types/story";
-import { STORY_INDEX_MIN_REPORTS, type StoryDetail, type StoryReportView } from "@aihot/contracts/site";
+import { STORY_INDEX_MIN_SOURCES, type StoryDetail, type StoryReportView } from "@aihot/contracts/site";
 import { SITE } from "@aihot/site";
 import { linkMentions } from "@aihot/contracts/mentions";
 import { addressRuns } from "@aihot/contracts/addresses";
 import { MentionText } from "../components/ui/MentionText";
-import { cachedPage, loadOr404 } from "../lib/api.server";
+import { cachedPage, loadOr404, pagePathname } from "../lib/api.server";
 import { pageReuse } from "../lib/page-reuse";
-import { breadcrumbLd, pageMeta, storyLd, titled } from "../lib/seo";
+import { breadcrumbLd, pageMeta, storyArticleLd, storyLd, titled, titleCacheSeconds } from "../lib/seo";
 import { beijingDate, beijingTime } from "@aihot/contracts/time";
-import { byBeijingDay, monthDay, monthDayTime, relativeTime } from "../lib/format";
-import { useCurrentSection } from "../lib/motion";
+import { byBeijingDay, formatCount, monthDay, monthDayTime, relativeTime } from "../lib/format";
+import { useCurrentSection, useHeightTween, useSwapped } from "../lib/motion";
 import { HeatChart } from "../features/story/HeatChart";
 import { sessionCache } from "../lib/session-cache";
 import { isReload } from "../lib/restore";
 import { Badge, SelectedBadge } from "../components/ui/Badge";
 import { PillTabs } from "../components/ui/Tabs";
 import { Select } from "../components/ui/Controls";
-import { IconArrowLeft, IconCalendar, IconChevronRight, IconClock, IconDoc, IconUsers } from "../components/icons";
+import { IconCalendar, IconChevronRight, IconClock, IconDoc, IconUsers } from "../components/icons";
+import { BackLink } from "../components/shell/BackLink";
 import { PhoneBar } from "../components/shell/PhoneBar";
-import { inNav, navUp } from "../components/shell/nav";
+import { hotInNav, navUp } from "../components/shell/nav";
 import type { Screen } from "../components/shell/screens";
+import { Link } from "../lib/link";
+import { apiIn, L, localeOf, localizePath, translator, useLocale, useT } from "../lib/i18n";
 
 // Stories are reached from the hot board, as long as the site shows it.
 const UP = navUp("/hot");
@@ -31,38 +35,45 @@ export { pageHeaders as headers } from "../lib/api.server";
 export const { clientLoader, shouldRevalidate } = pageReuse<typeof loader>();
 
 export async function loader({ params, request }: Route.LoaderArgs) {
-  const story = await loadOr404<StoryDetail>(`/api/site/stories/${encodeURIComponent(params.publicId)}`, { signal: request.signal, merged: (id) => `/story/${id}` });
-  return cachedPage(300, { story });
+  const locale = localeOf(pagePathname(request));
+  const story = await loadOr404<StoryDetail>(apiIn(`/stories/${encodeURIComponent(params.publicId)}`, locale), { signal: request.signal, merged: (id) => localizePath(`/story/${id}`, locale) });
+  return cachedPage(titleCacheSeconds(300, locale, story.sourceCount >= STORY_INDEX_MIN_SOURCES ? story.title : null), { story });
 }
 
-export function meta({ loaderData }: Route.MetaArgs) {
-  if (!loaderData) return [{ title: titled("Evento não encontrado") }, { name: "robots", content: "noindex" }];
+export function meta({ loaderData, location }: Route.MetaArgs) {
+  const locale = localeOf(location.pathname);
+  const t = translator(locale);
+  if (!loaderData) return [{ title: titled(t("Evento não encontrado", "Story not found")) }, { name: "robots", content: "noindex" }];
   const s = loaderData.story;
+  const article = storyArticleLd(s, locale);
   return pageMeta({
+    locale,
     title: s.title,
-    description: (s.digest ?? s.summary ?? s.excerpt?.text)?.slice(0, 150) ?? `${s.reportCount} matérias de ${s.sourceCount} fontes, com linha do tempo completa e últimos desdobramentos.`,
+    description: (s.digest ?? s.summary ?? s.excerpt?.text)?.slice(0, 150) ?? t(
+      `${s.reportCount} matérias de ${s.sourceCount} fontes, com linha do tempo completa e últimos desdobramentos.`,
+      `${s.reportCount} ${s.reportCount === 1 ? "report" : "reports"} from ${s.sourceCount} ${s.sourceCount === 1 ? "source" : "sources"}: the full timeline and the latest updates.`,
+    ),
     path: `/story/${s.publicId}`,
     image: `/og/stories/${s.publicId}.png`,
     type: "article",
-    // With one report the page only repeats that report's own page, which stands in search instead.
-    noindex: s.reportCount < STORY_INDEX_MIN_REPORTS,
+    // Single-source clusters only repeat that source's own pages, which stand in search instead.
+    noindex: s.sourceCount < STORY_INDEX_MIN_SOURCES,
     jsonLd: [
-      storyLd(s),
-      breadcrumbLd([{ name: SITE.name, path: "/" }, ...UP.crumbs, { name: s.title, path: `/story/${s.publicId}` }]),
+      storyLd(s, locale),
+      ...(article ? [article] : []),
+      breadcrumbLd([{ name: SITE.name, path: "/" }, ...UP.crumbs, { name: s.title, path: `/story/${s.publicId}` }], locale),
     ],
   });
 }
 
 const STATUS = {
-  active: { label: "Em andamento", tone: "hot" },
-  watching: { label: "Em observação", tone: "amber" },
-  settled: { label: "Encerrado", tone: "neutral" },
+  active: { label: L("Em andamento", "Developing"), tone: "hot" },
+  watching: { label: L("Em observação", "Watching"), tone: "amber" },
+  settled: { label: L("Encerrado", "Past story"), tone: "neutral" },
 } as const;
 
 // Section anchors keep the old page's ids so shared links still land in the right place.
 const SECTIONS = { overview: "event-overview", reports: "event-reports", heat: "event-heat" } as const;
-
-const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 /** A main-column card: 17px title, 24px padding. */
 function Panel({ id, title, sub, right, children, className = "" }: { id?: string; title: ReactNode; sub?: ReactNode; right?: ReactNode; children: ReactNode; className?: string }) {
@@ -70,10 +81,10 @@ function Panel({ id, title, sub, right, children, className = "" }: { id?: strin
     <section id={id} className={`card scroll-mt-[calc(var(--bar-h)+64px)] p-5 lg:p-6 ${className}`}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-[17px] font-[650] leading-[1.5] text-ink">{title}</h2>
-          {sub && <p className="mt-0.5 text-[12.5px] text-ink-4">{sub}</p>}
+          <h2 className="text-ui-subheading-sm font-[650] leading-[1.5] text-ink">{title}</h2>
+          {sub && <p className="mt-0.5 text-ui-caption-lg text-ink-4">{sub}</p>}
         </div>
-        {right && <div className="shrink-0 text-[11.5px] text-ink-4">{right}</div>}
+        {right && <div className="shrink-0 text-ui-caption-md text-ink-4">{right}</div>}
       </div>
       <div className="mt-3.5">{children}</div>
     </section>
@@ -85,8 +96,8 @@ function RailCard({ title, right, children, className = "" }: { title: ReactNode
   return (
     <section className={`card p-5 lg:p-[22px] ${className}`}>
       <div className="flex items-baseline justify-between gap-3">
-        <h2 className="text-[14px] font-[650] text-ink">{title}</h2>
-        {right && <span className="num text-[11.5px] text-ink-4">{right}</span>}
+        <h2 className="text-ui-body-sm font-[650] text-ink">{title}</h2>
+        {right && <span className="num text-ui-caption-md text-ink-4">{right}</span>}
       </div>
       <div className="mt-2">{children}</div>
     </section>
@@ -95,34 +106,37 @@ function RailCard({ title, right, children, className = "" }: { title: ReactNode
 
 /** One report on the story timeline: time, source and marks, title, a summary that opens on demand. */
 function TimelineRow({ r }: { r: StoryReportView }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const [clamped, setClamped] = useState(false);
   const ref = useRef<HTMLParagraphElement>(null);
-  useIsoLayoutEffect(() => {
+  // Against two of its lines, not the box's height, which a fold or unfold under way is still changing.
+  useLayoutEffect(() => {
     const el = ref.current;
-    if (el && !open) setClamped(el.scrollHeight > el.clientHeight + 1);
+    if (el && !open) setClamped(el.scrollHeight > 2 * parseFloat(getComputedStyle(el).lineHeight) + 1);
   }, [r.summary, open]);
+  useHeightTween(ref, open);
   return (
     <li className="grid gap-x-3 border-b border-line-soft py-4 last:border-b-0 lg:grid-cols-[48px_minmax(0,1fr)]">
-      <time dateTime={r.publishedAt} className="mono text-[12px] leading-[20px] text-ink-4">
+      <time dateTime={r.publishedAt} className="mono text-ui-caption leading-[20px] text-ink-4">
         {beijingTime(r.publishedAt)}
       </time>
       <div className="min-w-0">
-        <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1.5 text-[12px] leading-[20px] text-ink-4 lg:mt-0">
+        <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1.5 text-ui-caption leading-[20px] text-ink-4 lg:mt-0">
           <span className="min-w-0 truncate">{r.source.name}</span>
           {r.selected && <SelectedBadge />}
         </div>
-        <IntentLink viewTransition to={`/items/${r.id}`} className="mt-1 block text-[16px] font-[650] leading-[1.6] text-ink transition-colors hover:text-accent lg:text-[15.5px]">
+        <IntentLink viewTransition to={`/items/${r.id}`} className="mt-1 block text-ui-body-lg font-[650] leading-[1.6] text-ink transition-colors hover:text-accent lg:text-ui-body-plus">
           {r.title}
         </IntentLink>
         {r.summary && (
           <>
-            <p ref={ref} className={`mt-1 text-[14px] leading-[1.75] text-ink-3 ${open ? "" : "line-clamp-2"}`}>
+            <p ref={ref} className={`mt-1 text-ui-body-sm leading-[1.75] text-ink-3 ${open ? "" : "line-clamp-2"}`}>
               <MentionText runs={addressRuns(r.summary)} />
             </p>
             {(clamped || open) && (
-              <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="mt-1 text-[12.5px] text-note transition-colors hover:text-accent">
-                {open ? "Recolher resumo" : "Expandir resumo"}
+              <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className={`mt-1 text-ui-caption-lg text-note transition-colors hover:text-accent ${HIT_BELOW}`}>
+                {open ? t("Recolher resumo", "Hide summary") : t("Expandir resumo", "Show summary")}
               </button>
             )}
           </>
@@ -132,6 +146,10 @@ function TimelineRow({ r }: { r: StoryReportView }) {
   );
 }
 
+// Touch screens: a 44px hit area from a text button's top down into the space under it, not over the text above
+// (a summary's addresses are links).
+const HIT_BELOW = "relative touch:before:absolute touch:before:inset-x-0 touch:before:top-0 touch:before:h-11 touch:before:content-['']";
+
 type Filter = "all" | "official" | "selected";
 type Order = "desc" | "asc";
 
@@ -139,6 +157,8 @@ type Order = "desc" | "asc";
 const viewCache = sessionCache<{ savedAt: number; filter: Filter; order: Order }>("aihot:story-view:", 30 * 60 * 1000);
 
 export default function StoryPage() {
+  const t = useT();
+  const locale = useLocale();
   const { story } = useLoaderData<typeof loader>();
   const entry = useLocation().key;
   const [filter, setFilter] = useState<Filter>(() => viewCache.peek(entry)?.filter ?? "all");
@@ -165,67 +185,97 @@ export default function StoryPage() {
     official: story.timeline.filter((r) => r.source.firstParty).length,
     selected: story.timeline.filter((r) => r.selected).length,
   };
+  // A filter with no reports is not offered, nor the switch when 全部 is all that is left; one restored from before
+  // (the timeline has changed since) shows them all.
+  const shown: Filter = counts[filter] > 0 ? filter : "all";
+  const resorted = useSwapped(`${shown}:${order}`);
+  const filters = [
+    { key: "all", label: t("Todas", "All reports"), count: counts.all },
+    { key: "official", label: t("Fontes oficiais", "Official"), count: counts.official },
+    { key: "selected", label: t("Destaques", "Top picks"), count: counts.selected },
+  ].filter((f) => f.key === "all" || f.count > 0);
   const days = useMemo(() => {
-    const list = story.timeline.filter((r) => (filter === "official" ? r.source.firstParty : filter === "selected" ? r.selected : true));
+    const list = story.timeline.filter((r) => (shown === "official" ? r.source.firstParty : shown === "selected" ? r.selected : true));
     const sorted = [...list].sort((a, b) => (order === "desc" ? Date.parse(b.publishedAt) - Date.parse(a.publishedAt) : Date.parse(a.publishedAt) - Date.parse(b.publishedAt)));
     return byBeijingDay(sorted, (r) => r.publishedAt);
-  }, [story.timeline, filter, order]);
+  }, [story.timeline, shown, order]);
   const developments = useMemo(() => [...story.developments].sort((a, b) =>
     order === "desc" ? Date.parse(b.firstReportAt) - Date.parse(a.firstReportAt) : Date.parse(a.firstReportAt) - Date.parse(b.firstReportAt)
   ), [story.developments, order]);
   const newest = story.latestReport;
   const overview = story.digest
-    ? { label: "Visão geral da IA", text: story.digest, note: story.digestUpdatedAt ? `Gerado pela IA a partir das matérias · atualizado ${relativeTime(story.digestUpdatedAt)}` : "Gerado pela IA a partir das matérias" }
+    ? {
+        label: t("Visão geral da IA", "AI summary"),
+        text: story.digest,
+        note: story.digestUpdatedAt
+          ? t(`Gerado pela IA a partir das matérias · atualizado ${relativeTime(story.digestUpdatedAt)}`, `Written by AI from the coverage · updated ${relativeTime(story.digestUpdatedAt, undefined, "en")}`)
+          : t("Gerado pela IA a partir das matérias", "Written by AI from the coverage"),
+      }
     : story.summary
-      ? { label: "Fatos", text: story.summary, note: null }
+      ? { label: t("Resumo do assunto", "Story summary"), text: story.summary, note: null }
       : story.excerpt
-        ? { label: "Resumo da matéria", text: story.excerpt.text, note: `Trecho de ${story.excerpt.sourceName}` }
+        ? { label: t("Resumo da matéria", "Report excerpt"), text: story.excerpt.text, note: t(`Trecho de ${story.excerpt.sourceName}`, `From ${story.excerpt.sourceName}`) }
         : null;
+  const officialCount = counts.official || story.officialReports.length;
   const [overviewRuns] = useMemo(() => linkMentions([overview?.text], story.mentions), [overview?.text, story.mentions]);
   const showOfficial = () => {
     setFilter("official");
     goSection(SECTIONS.reports);
   };
-
   return (
     <div className="mx-auto max-w-[var(--page-max-reading)] pb-10">
       <PhoneBar back={{ to: UP.to, label: UP.back }} title={story.title} />
-      <nav aria-label="Você está em" className="hidden items-center gap-2.5 pb-5 pt-4 text-[12px] text-ink-4 lg:flex">
-        <Link to={UP.to} className="inline-flex items-center gap-1.5 transition-colors hover:text-ink">
-          <IconArrowLeft size={15} /> {UP.name}
-        </Link>
+      <nav aria-label={t("Você está em", "Breadcrumb")} className="hidden items-center gap-2.5 pb-5 pt-4 text-ui-caption text-ink-4 lg:flex">
+        <BackLink
+          to={UP.to}
+          label={UP.name}
+          showPrevious={false}
+          iconSize={15}
+          className="relative inline-flex items-center gap-1.5 transition-colors hover:text-ink touch:before:absolute touch:before:inset-x-0 touch:before:top-1/2 touch:before:h-11 touch:before:-translate-y-1/2 touch:before:content-['']"
+        />
         <span className="h-3 w-px bg-line-strong" aria-hidden="true" />
-        <span>Detalhes do evento</span>
+        <span>{t("Detalhes do evento", "Story details")}</span>
       </nav>
 
       <header className="max-w-[960px] pt-3 lg:pt-0">
-        <div className="flex items-center gap-2 text-[12px] text-ink-4">
-          Assunto em alta
-          <Badge tone={status.tone}>{status.label}</Badge>
+        <div className="flex items-center gap-2 text-ui-caption text-ink-4">
+          {/* A settled story is past, not trending: its badge alone says so. */}
+          {story.status !== "settled" && t("Assunto em alta", "Trending story")}
+          <Badge tone={status.tone}>{t(status.label)}</Badge>
         </div>
-        <h1 data-page-title="" className="mt-2.5 text-[27px] font-bold leading-[1.5] tracking-[-0.01em] text-ink lg:mt-3 lg:text-[36px] lg:font-[730]">{story.title}</h1>
-        <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1 text-[12.5px] text-ink-3">
+        <h1 data-page-title="" className="mt-2.5 text-ui-title-3 font-bold leading-[1.5] tracking-[-0.01em] text-ink lg:mt-3 lg:text-ui-display-2 lg:font-[730]">{story.title}</h1>
+        <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1 text-ui-caption-lg text-ink-3">
           <span className="inline-flex items-center gap-1.5">
             <IconDoc size={15} className="text-ink-4" />
-            <b className="num font-semibold text-ink">{story.reportCount}</b> matérias
+            <b className="num font-semibold text-ink">{story.reportCount}</b>{t(" matérias", story.reportCount === 1 ? " report" : " reports")}
           </span>
           <span className="inline-flex items-center gap-1.5">
             <IconUsers size={15} className="text-ink-4" />
-            <b className="num font-semibold text-ink">{story.sourceCount}</b> fontes
+            <b className="num font-semibold text-ink">{story.sourceCount}</b>{t(" fontes", story.sourceCount === 1 ? " source" : " sources")}
           </span>
           {story.firstReportAt && (
             <span className="inline-flex items-center gap-1.5">
               <IconCalendar size={15} className="text-ink-4" />
-              <b className="num font-semibold text-ink">
-                <time dateTime={story.firstReportAt}>{monthDay(beijingDate(story.firstReportAt))}</time>
-              </b>
-              Primeira matéria
+              {t(
+                <>
+                  <b className="num font-semibold text-ink">
+                    <time dateTime={story.firstReportAt}>{monthDay(beijingDate(story.firstReportAt))}</time>
+                  </b>
+                  Primeira matéria
+                </>,
+                <>
+                  First reported
+                  <b className="num font-semibold text-ink">
+                    <time dateTime={story.firstReportAt}>{monthDay(beijingDate(story.firstReportAt), undefined, "en")}</time>
+                  </b>
+                </>,
+              )}
             </span>
           )}
           {story.latestAt && (
             <span className="inline-flex items-center gap-1.5" suppressHydrationWarning>
               <IconClock size={15} className="text-ink-4" />
-              Atualizado {relativeTime(story.latestAt)}
+              {t(<>Atualizado {relativeTime(story.latestAt)}</>, <>Updated {relativeTime(story.latestAt, undefined, "en")}</>)}
             </span>
           )}
         </div>
@@ -235,13 +285,13 @@ export default function StoryPage() {
         <PillTabs
           size="sm"
           layoutId="story-sections"
-          label="Navegação do evento"
+          label={t("Navegação do evento", "Story sections")}
           active={reading ?? SECTIONS.overview}
           onSelect={goSection}
           items={[
-            { key: SECTIONS.overview, label: "Visão geral" },
-            { key: SECTIONS.reports, label: "Linha do tempo", count: story.reportCount },
-            ...(observed ? [{ key: SECTIONS.heat, label: "Repercussão" }] : []),
+            { key: SECTIONS.overview, label: t("Visão geral", "Overview") },
+            { key: SECTIONS.reports, label: t("Linha do tempo das matérias", "Coverage timeline"), count: story.reportCount },
+            ...(observed ? [{ key: SECTIONS.heat, label: t("Repercussão", "Heat") }] : []),
           ]}
         />
       </div>
@@ -249,56 +299,56 @@ export default function StoryPage() {
       <div className="mt-5 grid grid-cols-[minmax(0,1fr)] items-start gap-4 lg:mt-6 lg:gap-6 side:grid-cols-[minmax(0,1fr)_300px] 2xl:grid-cols-[minmax(0,1fr)_340px]">
         {/* Below side (phones and narrow desktops) the main column dissolves so the rail's cards can sit between its sections. */}
         <div className="contents side:flex side:min-w-0 side:flex-col side:gap-6">
-          <Panel id={SECTIONS.overview} title="Entenda o assunto" right={overview?.label} className="order-1">
+          <Panel id={SECTIONS.overview} title={t("Entenda o assunto", "The story so far")} right={overview?.label} className="order-1">
             {overview ? (
               <>
-                <p className="whitespace-pre-line text-[15px] leading-[1.85] text-ink-2"><MentionText runs={overviewRuns} /></p>
+                <p className="whitespace-pre-line text-ui-body leading-[1.85] text-ink-2"><MentionText runs={overviewRuns} /></p>
                 {overview.note && (
-                  <p className="mt-2 text-[12px] text-ink-4" suppressHydrationWarning>
+                  <p className="mt-2 text-ui-caption text-ink-4" suppressHydrationWarning>
                     {overview.note}
                   </p>
                 )}
               </>
             ) : (
-              <p className="text-[13.5px] text-ink-4">Ainda não há visão geral; veja a linha do tempo das matérias abaixo.</p>
+              <p className="text-ui-label-lg text-ink-4">{t("Ainda não há resumo; veja a linha do tempo das matérias abaixo.", "No summary yet. Start with the coverage timeline below.")}</p>
             )}
             {story.latest && (
               <div className="-mx-5 mt-5 border-t border-line-soft px-5 pt-4 lg:-mx-6 lg:px-6">
-                <div className="flex items-center gap-2.5 text-[12px]">
-                  <span className="font-semibold text-ink">Última atualização</span>
-                  {story.latestAt && <span className="num text-ink-4">{monthDayTime(story.latestAt)}</span>}
+                <div className="flex items-center gap-2.5 text-ui-caption">
+                  <span className="font-semibold text-ink">{t("Última atualização", "Latest update")}</span>
+                  {story.latestAt && <span className="num text-ink-4">{monthDayTime(story.latestAt, locale)}</span>}
                 </div>
                 {newest ? (
-                  <Link viewTransition to={`/items/${newest.id}`} className="group mt-1.5 inline text-[14px] leading-[1.7] text-ink-2 transition-colors hover:text-accent">
+                  <Link viewTransition to={`/items/${newest.id}`} className="group mt-1.5 inline text-ui-body-sm leading-[1.7] text-ink-2 transition-colors hover:text-accent">
                     {story.latest}
                     <IconChevronRight size={14} className="ml-0.5 inline -translate-y-px text-ink-4 transition-transform group-hover:translate-x-0.5" />
                   </Link>
                 ) : (
-                  <p className="mt-1.5 text-[14px] leading-[1.7] text-ink-2">{story.latest}</p>
+                  <p className="mt-1.5 text-ui-body-sm leading-[1.7] text-ink-2">{story.latest}</p>
                 )}
               </div>
             )}
           </Panel>
 
           {story.developments.length > 1 && (
-            <Panel title="Desdobramentos" sub={`${story.developments.length} desdobramentos`} className="order-3" right={
-              <Select value={order} onChange={(e) => setOrder(e.target.value as "desc" | "asc")} aria-label="Ordem dos desdobramentos">
-                <option value="desc">Mais recentes primeiro</option>
-                <option value="asc">Mais antigos primeiro</option>
+            <Panel title={t("Desdobramentos", "Updates")} sub={t(`${story.developments.length} desdobramentos`, `${story.developments.length} updates`)} className="order-3" right={
+              <Select value={order} onChange={(e) => setOrder(e.target.value as "desc" | "asc")} aria-label={t("Ordem dos desdobramentos", "Sort updates")}>
+                <option value="desc">{t("Mais recentes primeiro", "Newest first")}</option>
+                <option value="asc">{t("Mais antigos primeiro", "Oldest first")}</option>
               </Select>
             }>
               <ol className="relative space-y-4 pl-5 before:absolute before:bottom-2 before:left-[3px] before:top-2 before:w-px before:bg-line">
                 {developments.map((d) => (
                   <li key={d.factId} className="relative">
                     <span className={`absolute -left-5 top-[7px] size-[7px] rounded-full ring-4 ring-surface ${d.factId === story.developments[0]?.factId ? "bg-accent" : "bg-line-strong"}`} aria-hidden="true" />
-                    <div className="num text-[12px] text-ink-4">
-                      {monthDayTime(d.firstReportAt)} · {d.reportCount} matérias
+                    <div className="num text-ui-caption text-ink-4">
+                      {monthDayTime(d.firstReportAt, locale)} · {d.reportCount}{t(" matérias", d.reportCount === 1 ? " report" : " reports")}
                     </div>
-                    <Link viewTransition to={`/items/${d.representative.id}`} className="mt-0.5 block text-[15px] font-semibold leading-snug text-ink transition-colors hover:text-accent">
+                    <Link viewTransition to={`/items/${d.representative.id}`} className="mt-0.5 block text-ui-body font-semibold leading-snug text-ink transition-colors hover:text-accent">
                       {d.title}
                     </Link>
-                    <div className="mt-0.5 truncate text-[12.5px] text-ink-4">
-                      {d.representative.source.name}: {d.representative.title}
+                    <div className="mt-0.5 truncate text-ui-caption-lg text-ink-4">
+                      {d.representative.source.name}{t(": ", ": ")}{d.representative.title}
                     </div>
                   </li>
                 ))}
@@ -308,34 +358,34 @@ export default function StoryPage() {
 
           <Panel
             id={SECTIONS.reports}
-            title="Linha do tempo das matérias"
-            sub="Siga as matérias para ver os diferentes lados do assunto."
+            title={t("Linha do tempo das matérias", "Coverage timeline")}
+            sub={t("Siga as matérias para ver os diferentes lados do assunto.", "Follow the coverage to see the story from different sides.")}
             className="order-4"
             right={
-              <Select value={order} onChange={(e) => setOrder(e.target.value as "desc" | "asc")} aria-label="Ordem da linha do tempo">
-                <option value="desc">Mais recentes primeiro</option>
-                <option value="asc">Mais antigos primeiro</option>
+              <Select value={order} onChange={(e) => setOrder(e.target.value as "desc" | "asc")} aria-label={t("Ordem da linha do tempo", "Sort coverage timeline")}>
+                <option value="desc">{t("Mais recentes primeiro", "Newest first")}</option>
+                <option value="asc">{t("Mais antigos primeiro", "Oldest first")}</option>
               </Select>
             }
           >
-            <PillTabs
-              size="xs"
-              layoutId="story-report-filter"
-              label="Filtrar matérias"
-              active={filter}
-              onSelect={(k) => setFilter(k as Filter)}
-              items={[
-                { key: "all", label: "Todas", count: counts.all },
-                { key: "official", label: "Fontes oficiais", count: counts.official },
-                { key: "selected", label: "Destaques", count: counts.selected },
-              ]}
-            />
+            {filters.length > 1 && (
+              <PillTabs
+                size="xs"
+                layoutId="story-report-filter"
+                label={t("Filtrar matérias", "Filter reports")}
+                active={shown}
+                onSelect={(k) => setFilter(k as Filter)}
+                items={filters}
+              />
+            )}
+            {/* Another filter or order: the list it gives fades in where the last one was. */}
+            <div key={`${shown}:${order}`} className={resorted ? "anim-fade-in" : undefined}>
             {days.length === 0 ? (
-              <p className="py-10 text-center text-[13px] text-ink-4">Nenhuma matéria neste filtro.</p>
+              <p className="py-10 text-center text-ui-label text-ink-4">{t("Nenhuma matéria neste filtro.", "No reports match this filter.")}</p>
             ) : (
               days.map(({ day, entries: rows }) => (
                 <div key={day}>
-                  <div className="pb-0.5 pt-5 text-[14px] font-semibold text-ink">{monthDay(day)}</div>
+                  <div className="pb-0.5 pt-5 text-ui-body-sm font-semibold text-ink">{monthDay(day, undefined, locale)}</div>
                   <ol>
                     {rows.map((r) => (
                       <TimelineRow key={r.id} r={r} />
@@ -344,27 +394,29 @@ export default function StoryPage() {
                 </div>
               ))
             )}
+            </div>
             {story.reportCount > story.timeline.length && (
-              <p className="pt-3 text-center text-[12px] text-ink-4">
-                Mostrando as {story.timeline.length} mais recentes de {story.reportCount} matérias.
+              <p className="pt-3 text-center text-ui-caption text-ink-4">
+                {t(<>Mostrando as {story.timeline.length} mais recentes de {story.reportCount} matérias.</>, <>Showing the latest {story.timeline.length} of {story.reportCount} reports.</>)}
               </p>
             )}
           </Panel>
 
           {observed && (
-            <Panel id={SECTIONS.heat} title="Repercussão deste evento" className="order-5">
+            <Panel id={SECTIONS.heat} title={t("Repercussão deste evento", "Heat over time")} className="order-5">
               <HeatChart points={story.heat} />
             </Panel>
           )}
 
           {story.related.length > 0 && (
-            <Panel title="Eventos relacionados" className="order-6">
+            <Panel title={t("Eventos relacionados", "Related stories")} className="order-6">
               <ul className="-my-1 divide-y divide-line-soft">
                 {story.related.map((r) => (
                   <li key={r.publicId}>
                     <Link viewTransition to={`/story/${r.publicId}`} className="group flex items-baseline gap-3 py-3">
-                      <span className="shrink-0 text-[12px] text-ink-4">{r.relation === "storyline" ? "Mesma história" : "Relacionado"}</span>
-                      <span className="min-w-0 flex-1 text-[14.5px] font-medium text-ink-2 transition-colors group-hover:text-accent">{r.title}</span>
+                      {/* The panel says they are related; a row names only the closer tie. */}
+                      {r.relation === "storyline" && <span className="shrink-0 text-ui-caption text-ink-4">{t("Mesma história", "Same storyline")}</span>}
+                      <span className="min-w-0 flex-1 text-ui-body-sm-plus font-medium text-ink-2 transition-colors group-hover:text-accent">{r.title}</span>
                       <IconChevronRight size={14} className="shrink-0 self-center text-ink-4" />
                     </Link>
                   </li>
@@ -376,19 +428,28 @@ export default function StoryPage() {
 
         <aside className="order-2 flex min-w-0 flex-col gap-4 lg:gap-5 side:order-none">
           {observed && (
-            <RailCard title="Por que está em alta">
-              <p className="text-[12.5px] leading-[1.75] text-ink-3">
-                Nas últimas 48 horas, <b className="num font-semibold text-ink">{story.whyHot.participants48h}</b> contas ou veículos noticiaram ou discutiram este assunto; nas últimas 6 horas entraram mais{" "}
-                <b className="num font-semibold text-ink">{story.whyHot.newParticipants6h}</b>.
+            <RailCard title={t("Por que está em alta", "Why it's trending")}>
+              <p className="text-ui-caption-lg leading-[1.75] text-ink-3">
+                {t(
+                  <>
+                    Nas últimas 48 horas, <b className="num font-semibold text-ink">{story.whyHot.participants48h}</b> contas ou instituições noticiaram ou discutiram o assunto; nas últimas 6 horas, chegaram mais{" "}
+                    <b className="num font-semibold text-ink">{story.whyHot.newParticipants6h}</b>.
+                  </>,
+                  <>
+                    In the last 48 hours, <b className="num font-semibold text-ink">{formatCount(story.whyHot.participants48h, "en")}</b>{" "}
+                    {story.whyHot.participants48h === 1 ? "account or organization" : "accounts or organizations"} covered or discussed this story,{" "}
+                    <b className="num font-semibold text-ink">{formatCount(story.whyHot.newParticipants6h, "en")}</b> of them new in the last 6 hours.
+                  </>,
+                )}
               </p>
-              {!story.whyHot.observationComplete && <p className="mt-2 text-[12px] leading-relaxed text-ink-4">Algumas fontes não puderam ser lidas por completo neste período; a participação real pode ser maior.</p>}
-              <p className="mt-2 text-[12px] text-ink-4">
-                <span className="num">{story.whyHot.recentReports24h}</span> matérias recentes
-                {story.whyHot.rank && inNav("/hot") && (
+              {!story.whyHot.observationComplete && <p className="mt-2 text-ui-caption leading-relaxed text-ink-4">{t("Algumas fontes estão com atualização incompleta; a discussão real pode ser maior.", "Some sources haven't updated fully recently, so the actual discussion may be larger.")}</p>}
+              <p className="mt-2 text-ui-caption text-ink-4">
+                <span className="num">{story.whyHot.recentReports24h}</span>{t(" matérias recentes", story.whyHot.recentReports24h === 1 ? " recent report" : " recent reports")}
+                {story.whyHot.rank && hotInNav && (
                   <>
                     <span className="mx-1">·</span>
                     <Link to="/hot" className="text-accent hover:underline">
-                      {story.whyHot.rank}º lugar em alta
+                      {t(<>{story.whyHot.rank}º em alta</>, <>No. {story.whyHot.rank} on Trending</>)}
                     </Link>
                   </>
                 )}
@@ -396,13 +457,13 @@ export default function StoryPage() {
             </RailCard>
           )}
           {story.officialReports.length > 0 && (
-            <RailCard title="Fontes oficiais" right={`${counts.official || story.officialReports.length}`}>
-              <p className="text-[12px] text-ink-4">O que dizem as partes envolvidas</p>
+            <RailCard title={t("Fontes oficiais", "Official")} right={t(`${officialCount}`, `${officialCount} ${officialCount === 1 ? "report" : "reports"}`)}>
+              <p className="text-ui-caption text-ink-4">{t("O que dizem as partes envolvidas", "Straight from those involved")}</p>
               <ul className="mt-1 divide-y divide-line-soft">
                 {story.officialReports.slice(0, 5).map((r) => (
                   <li key={r.id} className="py-3">
-                    <div className="truncate text-[11.5px] text-ink-4">{r.source.name}</div>
-                    <Link viewTransition to={`/items/${r.id}`} className="group mt-1 block text-[13.5px] font-semibold leading-[1.6] text-ink transition-colors hover:text-accent">
+                    <div className="truncate text-ui-caption-md text-ink-4">{r.source.name}</div>
+                    <Link viewTransition to={`/items/${r.id}`} className="group mt-1 block text-ui-label-lg font-semibold leading-[1.6] text-ink transition-colors hover:text-accent">
                       {r.title}
                       <IconChevronRight size={13} className="ml-0.5 inline -translate-y-px text-ink-4 transition-transform group-hover:translate-x-0.5" />
                     </Link>
@@ -410,43 +471,39 @@ export default function StoryPage() {
                 ))}
               </ul>
               {counts.official > 0 && (
-                <button type="button" onClick={showOfficial} className="text-[12px] text-ink-4 transition-colors hover:text-accent">
-                  Ver todas as matérias oficiais na linha do tempo
+                <button type="button" onClick={showOfficial} className={`text-ui-caption text-ink-4 transition-colors hover:text-accent ${HIT_BELOW}`}>
+                  {t("Filtrar a linha do tempo pelas fontes oficiais", "Show all official reports in the timeline")}
                 </button>
               )}
             </RailCard>
           )}
           {story.topics.length > 0 && (
-            <RailCard title="Temas relacionados">
-              <div className="flex flex-wrap gap-1.5">
-                {story.topics.map((t) => (
-                  <Link viewTransition key={t.slug} to={`/topics/${t.slug}`} className="chip">
-                    {t.name}
-                  </Link>
-                ))}
+            <RailCard title={t("Temas", "Topics")}>
+              <div className="flex flex-wrap gap-1.5 touch:gap-y-4.5">
+                <TopicLinks topics={story.topics} />
               </div>
             </RailCard>
           )}
-          <RailCard title="Registro do evento" className="hidden side:block">
-            <dl className="space-y-2 text-[12.5px]">
+          <RailCard title={t("Registro do evento", "About this story")} className="hidden side:block">
+            <dl className="space-y-2 text-ui-caption-lg">
               {story.firstReportAt && (
                 <div className="flex justify-between gap-3">
-                  <dt className="text-ink-4">Primeira matéria</dt>
+                  <dt className="text-ink-4">{t("Primeira matéria", "First reported")}</dt>
                   <dd className="num text-ink-2">
-                    <time dateTime={story.firstReportAt}>{monthDayTime(story.firstReportAt)}</time>
+                    <time dateTime={story.firstReportAt}>{monthDayTime(story.firstReportAt, locale)}</time>
                   </dd>
                 </div>
               )}
               {story.latestAt && (
                 <div className="flex justify-between gap-3">
-                  <dt className="text-ink-4">Última atualização</dt>
+                  <dt className="text-ink-4">{t("Última atualização", "Last updated")}</dt>
                   <dd className="num text-ink-2">
-                    <time dateTime={story.latestAt}>{monthDayTime(story.latestAt)}</time>
+                    <time dateTime={story.latestAt}>{monthDayTime(story.latestAt, locale)}</time>
                   </dd>
                 </div>
               )}
             </dl>
-            <p className="mt-3 border-t border-line-soft pt-3 text-[12px] leading-relaxed text-ink-4">As matérias sobre o mesmo evento ficam reunidas aqui, e novos desdobramentos continuam sendo acrescentados.</p>
+            <p className="mt-3 border-t border-line-soft pt-3 text-ui-caption leading-relaxed text-ink-4">{t("As matérias sobre o mesmo evento ficam reunidas aqui, e novos desdobramentos continuam sendo acrescentados.", "All the reports on this story are gathered here, and new updates will be added as they come.")}</p>
           </RailCard>
         </aside>
       </div>

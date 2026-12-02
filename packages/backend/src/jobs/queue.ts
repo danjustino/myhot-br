@@ -10,7 +10,6 @@ import { failureKind } from "../providers/receipts.ts";
 import { logError } from "../lib/log-error.ts";
 import { serverModules, type ModuleQueue } from "../modules.ts";
 import { runOwner } from "./runs.ts";
-export { shutdownSignal } from "../lib/shutdown.ts";
 
 let boss: PgBoss | null = null;
 let starting: Promise<PgBoss> | null = null;
@@ -19,13 +18,14 @@ export interface JobData {
   "content.analyze": { articleId: string; attemptTag?: string };
   "content.extract-body": { articleId: string };
   "events.group": { articleId: string; signalOnly?: boolean; regroup?: boolean };
+  "events.group-signal": { articleId: string; signalOnly?: boolean; regroup?: boolean };
   "events.digest": { storyId: number };
   "sources.fetch": { sourceId: string; force?: boolean };
   "sources.fetch-x": { key: string; sourceIds: string[] };
   "sources.mp": { sourceId: string; reason?: "schedule" | "manual" };
   "notify.selected": { articleId: string; attempt?: number };
   "publication.republish-source": { sourceId: string };
-  "media.prepare": { articleId: string } | { url: string; mode: string; format?: "avif" };
+  "media.prepare": { articleId: string } | { url: string; mode: string; format?: "avif" | "mp4" };
 }
 export type QueueName = keyof JobData;
 
@@ -33,6 +33,7 @@ export const QUEUES = {
   analyze: "content.analyze",
   extractBody: "content.extract-body",
   group: "events.group",
+  groupSignal: "events.group-signal",
   digest: "events.digest",
   fetchSource: "sources.fetch",
   fetchXShard: "sources.fetch-x",
@@ -42,6 +43,15 @@ export const QUEUES = {
   prepareMedia: "media.prepare",
 } as const satisfies Record<string, QueueName>;
 
+/**
+ * Queue order (pg-boss serves higher priority first): live work before history, so a new source's
+ * first import or a backfill never holds up today's news; discussion evidence waits behind reports
+ * in the serial grouping queue, history behind both.
+ */
+export function articlePriority({ historical, signal = false }: { historical: boolean; signal?: boolean }): number {
+  return historical ? -2 : signal ? -1 : 0;
+}
+
 export type QueueOptions = NonNullable<Parameters<PgBoss["createQueue"]>[1]>;
 
 /** Queue definitions in one place; created on first use by any process. */
@@ -49,6 +59,7 @@ const QUEUE_OPTIONS: Record<QueueName, QueueOptions> = {
   [QUEUES.analyze]: { policy: "short", retryLimit: 4, retryDelay: 30, retryBackoff: true, expireInSeconds: 600 },
   [QUEUES.extractBody]: { policy: "short", retryLimit: 2, retryDelay: 120, expireInSeconds: 300 },
   [QUEUES.group]: { policy: "short", retryLimit: 4, retryDelay: 20, retryBackoff: true, expireInSeconds: 600 },
+  [QUEUES.groupSignal]: { policy: "short", retryLimit: 4, retryDelay: 20, retryBackoff: true, expireInSeconds: 600 },
   [QUEUES.digest]: { policy: "short", retryLimit: 3, retryDelay: 60, retryBackoff: true, expireInSeconds: 900 },
   [QUEUES.fetchSource]: { policy: "short", retryLimit: 0, expireInSeconds: 600 },
   [QUEUES.fetchXShard]: { policy: "short", retryLimit: 0, expireInSeconds: 900 },

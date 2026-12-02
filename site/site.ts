@@ -4,6 +4,9 @@
 
 import type { Founder } from "@aihot/contracts/site-config";
 
+/** 英文版（/en/…）上本站自己写的文案；不做英文版就保持 null，网站只有中文版。 */
+export const ENGLISH = null;
+
 /**
  * Quando saem o diário, o semanal e o mensal (horário de Brasília, HH:mm): o diário cobre as 24 horas antes deste horário, o semanal sai na segunda depois de cada semana,
  * e o mensal no dia 1º de cada mês. Agendamento, janela das edições, alerta de edição faltando e todos os textos com horário leem daqui (os arquivos de public/ usam os marcadores

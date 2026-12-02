@@ -1,27 +1,42 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
+import { useLocation, useSearchParams } from "react-router";
 import { SITE } from "@aihot/site";
-import { Presence } from "../components/ui/Presence";
+import { ENGLISH } from "@aihot/contracts/english";
+import type { Route } from "./+types/feedback";
+import { Collapse } from "../components/ui/Presence";
+import { scrollBehavior, useSwapped } from "../lib/motion";
 import { edgeTtl } from "../lib/api.server";
 import { pageMeta } from "../lib/seo";
-import { KEYS, lastPage, readJson, writeRaw } from "../lib/local-state";
+import { KEYS, lastPage } from "../lib/local-state";
+import { readJson, writeRaw } from "../lib/browser-storage";
 import { IconCheck, IconClose, IconImage } from "../components/icons";
 import { RingMark } from "@aihot/site/brand/Logo.tsx";
 import { AsideCard, ReadingLayout } from "../components/ui/Page";
 import { PhoneBar } from "../components/shell/PhoneBar";
 import type { Screen } from "../components/shell/screens";
-import { isHydrated } from "../lib/hydration";
+import { useHydrated } from "../lib/hydration";
 import type { WebModule } from "../modules";
 import { webModules } from "../site-modules";
+import { Link, useNavigate } from "../lib/link";
+import { L, localeOf, translator, useLocale, useT, type Phrase } from "../lib/i18n";
 
-export const handle: Screen = { tab: "me", name: "Feedback" };
+export const handle: Screen = { tab: "me", name: L("Feedback", "Feedback") };
 
 export function headers() {
   return edgeTtl(300);
 }
 
-export function meta() {
-  return pageMeta({ title: "Feedback", description: `Diga ao ${SITE.name} o que pode melhorar: conteúdo, recursos, integração, ou pedidos de correção e remoção de fontes.`, path: "/feedback", image: "/og/pages/feedback.png", noindex: true });
+export function meta({ location }: Route.MetaArgs) {
+  const locale = localeOf(location.pathname);
+  const t = translator(locale);
+  return pageMeta({
+    locale,
+    title: t("Feedback", "Feedback"),
+    description: t(`Diga ao ${SITE.name} o que pode melhorar: conteúdo, recursos, integração, ou pedidos de correção e remoção de fontes.`, `Tell ${SITE.name} what could be better: content, features, integrations, or corrections and takedown requests from sources.`),
+    path: "/feedback",
+    image: "/og/pages/feedback.png",
+    noindex: true,
+  });
 }
 
 interface Draft {
@@ -55,7 +70,24 @@ function writeDraft(d: Draft | null): boolean {
   return saved;
 }
 
-const TIPS = ["O link da página ou matéria com problema", "O que você viu e o que queria fazer", "Uma captura de tela ajuda; esconda antes as informações sensíveis"];
+const TIPS: Phrase[] = [
+  L("O link da página ou matéria com problema", "A link to the page or article with the problem"),
+  L("O que você viu e o que queria fazer", "What you saw, and what you were trying to do"),
+  L("Uma captura de tela ajuda; esconda antes as informações sensíveis", "A screenshot helps; cover anything sensitive first"),
+];
+const BACK = { to: "/more", label: L("Meu", "Me") };
+
+/**
+ * A refusal in the reader's language. The server explains its refusals in Chinese only: an English page says what
+ * each kind means instead.
+ */
+function refusal(body: { detail?: string; code?: string }): Phrase {
+  return L(body.detail ?? "Não foi possível enviar; tente de novo daqui a pouco.", body.code === "rate_limited"
+    ? "Too many submissions for now. Try again later; your draft is saved."
+    : body.code === "invalid_request"
+      ? "Part of the form couldn't be accepted. Check your email address and screenshot, then try again."
+      : "Couldn't send it. Try again later.");
+}
 
 type Guide = NonNullable<WebModule["feedbackGuide"]>;
 
@@ -72,20 +104,21 @@ function carriedText(state: unknown): string | null {
 }
 
 function FeedbackAside({ tips }: { tips: string[] }) {
+  const t = useT();
   return (
     <>
-      <AsideCard title="Com estes pontos, resolvemos mais rápido">
+      <AsideCard title={t("Com estes pontos, resolvemos mais rápido", "These help us sort it out faster")}>
         <ol className="space-y-2.5">
-          {tips.map((t, i) => (
-            <li key={t} className="flex gap-2.5 text-[13px] leading-[1.6] text-ink-3">
-              <span className="mono mt-px text-[11px] font-bold text-accent">{String(i + 1).padStart(2, "0")}</span>
-              {t}
+          {tips.map((tip, i) => (
+            <li key={tip} className="flex gap-2.5 text-ui-label leading-[1.6] text-ink-3">
+              <span className="mono mt-px text-ui-caption-sm font-bold text-accent">{String(i + 1).padStart(2, "0")}</span>
+              {tip}
             </li>
           ))}
         </ol>
       </AsideCard>
-      <AsideCard title="Para fontes">
-        <p className="text-[13px] leading-[1.75] text-ink-3">Se você é a fonte e quer corrigir, remover ou mudar a forma de exibição, basta informar o link da matéria e o que você precisa.</p>
+      <AsideCard title={t("Para fontes", "For sources")}>
+        <p className="text-ui-label leading-[1.75] text-ink-3">{t("Se você é a fonte e quer corrigir, remover ou mudar a forma de exibição, basta informar o link da matéria e o que você precisa.", "If you represent one of our sources and want something corrected, taken down or shown differently, include a link to the article and let us know.")}</p>
       </AsideCard>
     </>
   );
@@ -109,15 +142,17 @@ const MAX_IMAGE = 5 * 1024 * 1024;
 const MAX_TEXT = 2000;
 
 export default function FeedbackPage() {
+  const t = useT();
+  const locale = useLocale();
   const [params] = useSearchParams();
   // The guide comes with the button's navigation, which the server never sees: a page the server drew starts with
-  // the site's own words, and turns to the guide once hydrated.
-  const { state: navigation, pathname, search } = useLocation();
+  // the site's own words, and turns to the guide once hydrated. Guides are written in Chinese only (their modules'
+  // pages have no English edition), so English pages keep the site's own words.
+  const { state: navigation, pathname, search, key: visit } = useLocation();
   const navigate = useNavigate();
-  const [hydrated, setHydrated] = useState(isHydrated);
-  useEffect(() => setHydrated(true), []);
-  const guide = hydrated ? guideFor(navigation) : null;
-  const [draft, setDraft] = useState<Draft>({ content: "", email: "", pageUrl: params.get("from") ?? "" });
+  const hydrated = useHydrated();
+  const guide = hydrated && locale === "zh" ? guideFor(navigation) : null;
+  const [draft, setDraft] = useState<Draft>({ content: "", email: "", pageUrl: "" });
   const [shot, setShot] = useState<{ file: File; url: string } | null>(null);
   const [state, setState] = useState<{ kind: "idle" | "sending" | "done" | "error"; message?: string; id?: number }>({ kind: "idle" });
   const [dragging, setDragging] = useState(false);
@@ -128,10 +163,11 @@ export default function FeedbackPage() {
   useEffect(() => {
     const saved = readDraft();
     prefilled.current = signedInEmail();
-    // The page the reader was on before coming here (tracked across in-site navigation, "Mais" skipped);
+    // The page the reader was on before coming here (tracked across in-site navigation, "更多" skipped);
     // a document the browser opened fresh falls back to its referrer.
-    const before = params.get("from") ? null : (lastPage() ?? (document.referrer.startsWith(location.origin) ? document.referrer : null));
-    const from = before ? new URL(before, location.origin).href : null;
+    const explicit = params.get("from");
+    const before = explicit ? null : (lastPage() ?? (document.referrer.startsWith(location.origin) ? document.referrer : null));
+    const from = explicit || (before ? new URL(before, location.origin).href : null);
     // What was just typed comes before an older draft; the email kept with that draft stays. It is taken once:
     // from here it is this page's draft, and a reload brings back what the reader has written since.
     const carried = carriedText(navigation);
@@ -141,10 +177,34 @@ export default function FeedbackPage() {
     } else if (saved) setDraft((d) => ({ ...saved, pageUrl: d.pageUrl || from || saved.pageUrl }));
     else setDraft((d) => ({ ...d, email: prefilled.current, pageUrl: from ?? d.pageUrl }));
   }, []);
+  // Saved a moment after typing stops, and at once when the reader leaves within that moment.
+  const unsaved = useRef<{ draft: Draft | null } | null>(null);
   useEffect(() => {
-    const t = setTimeout(() => writeDraft(draft.content || (draft.email && draft.email !== prefilled.current) ? draft : null), 400);
+    const value = draft.content || (draft.email && draft.email !== prefilled.current) ? draft : null;
+    unsaved.current = { draft: value };
+    const t = setTimeout(() => {
+      writeDraft(value);
+      unsaved.current = null;
+    }, 400);
     return () => clearTimeout(t);
   }, [draft]);
+  useEffect(() => {
+    const flush = () => {
+      if (unsaved.current) writeDraft(unsaved.current.draft);
+      unsaved.current = null;
+    };
+    // Leaving for another page of the site, or the browser closing, going back or reloading the page.
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      flush();
+    };
+  }, []);
+  // 反馈 pressed again after sending opens an empty form for the next one.
+  const sentOn = useRef<string | null>(null);
+  useEffect(() => {
+    if (state.kind === "done" && sentOn.current !== null && sentOn.current !== visit) setState({ kind: "idle" });
+  }, [visit]);
 
   useEffect(() => {
     if (!shot) return;
@@ -154,9 +214,9 @@ export default function FeedbackPage() {
   const pick = (picked: File | null | undefined) => {
     if (!picked) return;
     const type = screenshotType(picked);
-    if (!/^image\/(png|jpeg|webp)$/.test(type)) return setState({ kind: "error", message: "A captura precisa ser PNG, JPEG ou WebP." });
+    if (!/^image\/(png|jpeg|webp)$/.test(type)) return setState({ kind: "error", message: t("A captura precisa ser PNG, JPEG ou WebP.", "The screenshot needs to be a PNG, JPEG or WebP.") });
     const file = type === picked.type ? picked : new File([picked], picked.name, { type });
-    if (file.size > MAX_IMAGE) return setState({ kind: "error", message: "A captura pode ter no máximo 5 MB." });
+    if (file.size > MAX_IMAGE) return setState({ kind: "error", message: t("A captura pode ter no máximo 5 MB.", "Screenshots must be 5 MB or smaller.") });
     setShot({ file, url: URL.createObjectURL(file) });
     setState({ kind: "idle" });
   };
@@ -172,7 +232,7 @@ export default function FeedbackPage() {
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (draft.content.trim().length < 2) return setState({ kind: "error", message: "Escreva o seu feedback." });
+    if (draft.content.trim().length < 2) return setState({ kind: "error", message: t("Escreva o seu feedback.", "Please enter your feedback.") });
     setState({ kind: "sending" });
     try {
       const form = new FormData();
@@ -182,45 +242,61 @@ export default function FeedbackPage() {
       if (shot) form.set("screenshot", shot.file);
       const res = await fetch("/api/site/feedback", { method: "POST", body: form });
       const body = await res.json().catch(() => ({}));
-      if (!res.ok) return setState({ kind: "error", message: body.detail ?? "Não foi possível enviar; tente de novo daqui a pouco." });
+      if (!res.ok) return setState({ kind: "error", message: t(refusal(body)) });
       writeDraft(null);
+      sentOn.current = visit;
       setState({ kind: "done", id: body.id });
+      // The thanks takes the form's place at the top of the page; a reader who sent from further down is taken to it.
+      window.scrollTo({ top: 0, behavior: scrollBehavior() });
       setDraft({ content: "", email: prefilled.current, pageUrl: "" });
       setShot(null);
     } catch {
-      setState({ kind: "error", message: "A conexão está instável; o rascunho ficou salvo neste aparelho, envie mais tarde." });
+      setState({ kind: "error", message: t("A conexão está instável; o rascunho ficou salvo neste aparelho, envie mais tarde.", "Connection failed. Your draft is saved on this device—try sending again later.") });
     }
   };
 
+  // A picture removed: the place to add one fades back in where it was. (Above the thanks, which returns early.)
+  const shotSwapped = useSwapped(shot ? "shot" : "none");
+
   if (state.kind === "done") {
+    // Back to where the reader was before coming here, when the site knows it.
+    const before = lastPage();
     return (
+      <>
+      {/* The bar stays: sending does not take the reader out of the page. A bar of its own, so it follows the
+          thanks' heading rather than the form's that has gone. */}
+      <PhoneBar key="done" back={BACK} title={t("Feedback", "Feedback")} />
       <ReadingLayout>
-        <div className="card px-6 py-14 text-center">
+        <div className="anim-fade-in card px-6 py-14 text-center">
           <div className="anim-pop-in mx-auto flex size-14 items-center justify-center rounded-full bg-accent text-accent-contrast">
             <IconCheck size={26} />
           </div>
-          <h1 className="mt-6 text-[22px] font-semibold text-ink">Recebemos, obrigado!</h1>
-          <p className="mt-2 text-[14px] text-ink-3">
-            Número do feedback: <span className="mono font-semibold text-ink">#{state.id}</span>. Se precisarmos responder, vamos citar este número.
+          <h1 data-page-title="" className="mt-6 text-ui-heading-lg-sm font-semibold text-ink">{t("Recebemos, obrigado!", "Got it. Thank you")}</h1>
+          <p className="mt-2 text-ui-body-sm text-ink-3">
+            {t(
+              <>Número do feedback: <span className="mono font-semibold text-ink">#{state.id}</span>. Se precisarmos responder, vamos citar este número.</>,
+              <>Your feedback number is <span className="mono font-semibold text-ink">#{state.id}</span>. We'll mention it if we reply.</>,
+            )}
           </p>
-          <Link to="/" className="mt-8 inline-flex h-10 items-center rounded-full bg-ink px-6 text-[14px] font-medium text-bg transition-opacity hover:opacity-90">
-            Voltar aos destaques
+          <Link to={before ?? "/"} className="mt-8 inline-flex h-11 items-center rounded-full bg-ink px-6 text-ui-body-sm font-medium text-bg transition-opacity hover:opacity-90 lg:h-10 touch:h-11">
+            {before ? t("Voltar à página anterior", "Back to where you were") : t("Voltar aos destaques", "Back to Top Picks")}
           </Link>
         </div>
       </ReadingLayout>
+      </>
     );
   }
 
   const field = "w-full rounded-card bg-well text-ink outline-none ring-1 ring-inset ring-line-soft transition-[background-color,box-shadow] placeholder:text-ink-4 hover:ring-line-strong focus:bg-surface focus:shadow-[0_0_0_3px_var(--accent-soft)] focus:ring-accent";
-  const label = "mb-2 block text-[13px] font-semibold text-ink";
+  const label = "mb-2 block text-ui-label font-semibold text-ink";
   const canSend = draft.content.trim().length >= 2 && state.kind !== "sending";
   return (
     <>
-    <PhoneBar back={{ to: "/more", label: "Meu" }} title="Feedback" />
-    <ReadingLayout aside={<FeedbackAside tips={guide?.tips ?? TIPS} />}>
+    <PhoneBar back={BACK} title={t("Feedback", "Feedback")} />
+    <ReadingLayout aside={<FeedbackAside tips={guide?.tips ?? TIPS.map((tip) => t(tip))} />}>
       <header>
-        <h1 data-page-title="" className="text-[24px] font-semibold leading-[1.3] text-ink">{guide?.title ?? "Conte o que você acha"}</h1>
-        <p className="mt-2 text-[14.5px] leading-relaxed text-ink-3">{guide?.lead ?? SITE.feedbackLead}</p>
+        <h1 data-page-title="" className="text-ui-heading-lg font-semibold leading-[1.3] text-ink">{guide?.title ?? t("Conte o que você acha", "Tell us what you think")}</h1>
+        <p className="mt-2 text-ui-body-sm-plus leading-relaxed text-ink-3">{guide?.lead ?? t(SITE.feedbackLead, ENGLISH?.feedback.lead ?? SITE.feedbackLead)}</p>
       </header>
 
       <form
@@ -242,7 +318,7 @@ export default function FeedbackPage() {
         <div className="space-y-5 p-5 sm:p-6">
           <div>
             <label htmlFor="fb-content" className={label}>
-              O que você quer dizer?
+              {t("O que você quer dizer?", "What's on your mind?")}
             </label>
             <div className="relative">
               <textarea
@@ -252,10 +328,10 @@ export default function FeedbackPage() {
                 maxLength={MAX_TEXT}
                 value={draft.content}
                 onChange={(e) => setDraft({ ...draft, content: e.target.value })}
-                placeholder={guide?.example ?? SITE.feedbackExample}
-                className={`${field} block resize-y px-4 pb-8 pt-3.5 text-[16px] leading-relaxed sm:text-[14.5px]`}
+                placeholder={guide?.example ?? t(SITE.feedbackExample, ENGLISH?.feedback.example ?? SITE.feedbackExample)}
+                className={`${field} block resize-y px-4 pb-8 pt-3.5 text-ui-body-lg leading-relaxed sm:text-ui-body-sm-plus`}
               />
-              <span className="mono pointer-events-none absolute bottom-3 right-4 text-[11px] text-ink-4">
+              <span className="mono pointer-events-none absolute bottom-3 right-4 text-ui-caption-sm text-ink-4">
                 {draft.content.length} / {MAX_TEXT}
               </span>
             </div>
@@ -263,23 +339,24 @@ export default function FeedbackPage() {
 
           <div>
             <label htmlFor="fb-email" className={label}>
-              E-mail <span className="font-normal text-ink-4">(opcional)</span>
+              {t(<>E-mail <span className="font-normal text-ink-4">(opcional)</span></>, <>Email <span className="font-normal text-ink-4">(optional)</span></>)}
             </label>
-            <input id="fb-email" type="email" value={draft.email} onChange={(e) => setDraft({ ...draft, email: e.target.value })} placeholder={SITE.feedbackEmailHint} className={`${field} h-11 px-4 text-[16px] sm:text-[14.5px]`} />
+            <input id="fb-email" type="email" value={draft.email} onChange={(e) => setDraft({ ...draft, email: e.target.value })} placeholder={t(SITE.feedbackEmailHint, ENGLISH?.feedback.emailHint ?? SITE.feedbackEmailHint)} className={`${field} h-11 px-4 text-ui-body-lg sm:text-ui-body-sm-plus`} />
           </div>
 
           <div>
             <span className={label}>
-              Captura de tela <span className="font-normal text-ink-4">(opcional)</span>
+              {t(<>Captura de tela <span className="font-normal text-ink-4">(opcional)</span></>, <>Screenshot <span className="font-normal text-ink-4">(optional)</span></>)}
             </span>
+            {/* The picture and the place to add one are the same height, so choosing or removing it moves nothing below. */}
             {shot ? (
-              <div className="flex items-center gap-4 well rounded-card p-3">
-                <img src={shot.url} alt="Prévia da captura" className="h-16 w-24 shrink-0 rounded-control border border-line bg-surface object-cover" />
+              <div className="anim-fade-in flex min-h-[90px] items-center gap-4 well rounded-card p-3">
+                <img src={shot.url} alt={t("Prévia da captura", "Screenshot preview")} className="h-16 w-24 shrink-0 rounded-control border border-line bg-surface object-cover" />
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-[13px] font-medium text-ink-2">{shot.file.name}</div>
-                  <div className="mono mt-0.5 text-[11.5px] text-ink-4">{(shot.file.size / 1024 / 1024).toFixed(2)} MB</div>
+                  <div className="truncate text-ui-label font-medium text-ink-2">{shot.file.name}</div>
+                  <div className="mono mt-0.5 text-ui-caption-md text-ink-4">{(shot.file.size / 1024 / 1024).toFixed(2)} MB</div>
                 </div>
-                <button type="button" aria-label="Remover captura" onClick={() => setShot(null)} className="grid size-8 shrink-0 place-items-center rounded-full text-ink-4 transition-colors hover:bg-surface hover:text-ink">
+                <button type="button" aria-label={t("Remover captura", "Remove screenshot")} onClick={() => setShot(null)} className="grid size-11 shrink-0 place-items-center rounded-full text-ink-4 transition-colors hover:bg-surface hover:text-ink lg:size-8 touch:size-11">
                   <IconClose size={15} />
                 </button>
               </div>
@@ -287,42 +364,66 @@ export default function FeedbackPage() {
               <button
                 type="button"
                 onClick={() => fileRef.current?.click()}
-                className={`group flex w-full items-center gap-3.5 rounded-card border border-dashed px-4 py-3.5 text-left transition-colors ${dragging ? "border-accent bg-accent-softer" : "border-line-strong hover:border-ink-4 hover:bg-bg-sunk/60"}`}
+                className={`group flex min-h-[90px] w-full items-center gap-3.5 rounded-card border border-dashed px-4 py-3.5 text-left transition-colors ${shotSwapped ? "anim-fade-in" : ""} ${dragging ? "border-accent bg-accent-softer" : "border-line-strong hover:border-ink-4 hover:bg-bg-sunk/60"}`}
               >
                 <span className="grid size-10 shrink-0 place-items-center well rounded-tile text-ink-3 transition-colors group-hover:text-accent">
                   <IconImage size={19} />
                 </span>
                 <span className="min-w-0">
-                  <span className="block text-[13.5px] font-semibold text-ink-2">Adicionar uma captura do problema</span>
-                  <span className="mt-0.5 block text-[12px] leading-relaxed text-ink-4">Também dá para colar ou arrastar aqui · esconda antes as informações sensíveis; PNG, JPEG ou WebP, até 5 MB</span>
+                  <span className="block text-ui-label-lg font-semibold text-ink-2">{t("Adicionar uma captura do problema", "Add a screenshot of the problem")}</span>
+                  <span className="mt-0.5 block text-ui-caption leading-relaxed text-ink-4">{/* Pasting and dropping are a computer's ways: phones pick a photo. */}
+                    <span className="hidden lg:inline">{t("Ou cole, ou arraste até aqui · ", "You can also paste or drop it here · ")}</span>
+                    {t("Cubra informações sensíveis antes; PNG, JPEG ou WebP, até 5 MB", "Cover anything sensitive first. PNG, JPEG or WebP, up to 5 MB")}</span>
                 </span>
               </button>
             )}
-            <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={(e) => pick(e.target.files?.[0])} />
+            <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={(e) => { pick(e.target.files?.[0]); e.target.value = ""; }} />
           </div>
-
-          <Presence show={state.kind === "error"} enter="anim-notice-in" exit="anim-fade-out" duration={160}>
-            <p role="alert" className="rounded-tile bg-hot-soft px-3.5 py-2.5 text-[13px] text-hot">
+        </div>
+        {/* Outside the spaced column, so the gap above it opens with it instead of appearing at once. */}
+        <Collapse open={state.kind === "error"}>
+          <div className="px-5 pb-5 sm:px-6">
+            <p role="alert" className="rounded-tile bg-hot-soft px-3.5 py-2.5 text-ui-label text-hot">
               {state.kind === "error" ? state.message : ""}
             </p>
-          </Presence>
-        </div>
+          </div>
+        </Collapse>
 
         <div className="flex flex-col-reverse gap-4 border-t border-line-soft bg-bg-sunk/50 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6 dark:bg-bg-muted/30">
-          <p className="text-[12px] leading-relaxed text-ink-4 sm:max-w-[400px]">
-            Não envie chaves, documentos pessoais ou informações sensíveis sem relação com o problema. Ao enviar, você declara estar ciente de que o feedback, o e-mail opcional, as informações da página e a captura serão tratados conforme a
-            <Link viewTransition to="/privacy" className="text-accent hover:underline">
-              política de privacidade
-            </Link>
-            .
+          <p className="text-ui-caption leading-relaxed text-ink-4 sm:max-w-[400px]">
+            {t(
+              <>
+                Não envie chaves, documentos pessoais ou informações sensíveis sem relação com o problema. Ao enviar, você declara estar ciente de que o feedback, o e-mail opcional, as informações da página e a captura de tela serão tratados conforme a
+                <Link viewTransition to="/privacy" className="text-accent hover:underline">
+                  Política de privacidade
+                </Link>
+                .
+              </>,
+              // The privacy notice has no English edition: the link goes to the Chinese page.
+              <>
+                Please don't include passwords, API keys, ID documents or sensitive details unrelated to the problem. By sending, you understand that your
+                feedback, optional email, page details and screenshot are handled as described in the{" "}
+                <a href="/privacy" className="text-accent hover:underline">
+                  privacy notice
+                </a>{" "}
+                (in Chinese).
+              </>,
+            )}
           </p>
           <button
             type="submit"
             disabled={!canSend}
-            className="inline-flex h-10 shrink-0 items-center justify-center gap-2 self-start rounded-full bg-accent px-6 text-[14px] font-medium text-accent-contrast transition-[background-color,opacity] hover:bg-accent-ink disabled:bg-line-strong disabled:text-ink-4 sm:self-auto"
+            aria-busy={state.kind === "sending" || undefined}
+            className={`press inline-flex h-11 shrink-0 items-center justify-center self-start rounded-full px-6 text-ui-body-sm font-medium lg:h-10 touch:h-11 sm:self-auto ${state.kind === "sending" ? "bg-accent text-accent-contrast opacity-80" : "bg-accent text-accent-contrast hover:bg-accent-ink disabled:bg-line-strong disabled:text-ink-4"}`}
           >
-            {state.kind === "sending" && <RingMark className="size-4" spinning />}
-            Enviar feedback
+            {/* Both labels share one cell, so the button keeps its width while it sends. */}
+            <span className="grid justify-items-center">
+              <span aria-hidden={state.kind === "sending" || undefined} className={`[grid-area:1/1] transition-opacity ${state.kind === "sending" ? "opacity-0" : ""}`}>{t("Enviar feedback", "Send feedback")}</span>
+              <span aria-hidden={state.kind !== "sending" || undefined} className={`[grid-area:1/1] inline-flex items-center gap-2 transition-opacity ${state.kind === "sending" ? "" : "opacity-0"}`}>
+                <RingMark className="size-4" spinning={state.kind === "sending"} />
+                {t("Enviando…", "Sending…")}
+              </span>
+            </span>
           </button>
         </div>
       </form>

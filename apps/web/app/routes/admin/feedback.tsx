@@ -31,7 +31,7 @@ function FeedbackCard({ f }: { f: AdminFeedbackRow }) {
   const edited = note !== (f.note ?? "") || idea !== (f.idea ?? "");
   return (
     <article className="rounded-panel bg-surface p-4 ring-1 ring-line">
-      <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-ink-3">
+      <div className="flex flex-wrap items-center gap-2 text-ui-caption-lg text-ink-3">
         <span className="num font-medium text-ink-2">#{f.id}</span>
         <Badge tone={TONE[f.status] ?? "muted"}>{FEEDBACK_STATUS[f.status] ?? f.status}</Badge>
         {f.kind && <Badge tone="info">{FEEDBACK_KIND[f.kind] ?? f.kind}</Badge>}
@@ -46,14 +46,14 @@ function FeedbackCard({ f }: { f: AdminFeedbackRow }) {
           <Badge tone="warn" title={f.forward_error && f.forward_error !== "pending" ? `Ainda não encaminhado ao grupo interno do Feishu: ${f.forward_error}` : "Ainda não encaminhado ao grupo interno do Feishu"}>Não encaminhado</Badge>
         )}
       </div>
-      <p className="mt-2.5 whitespace-pre-wrap text-[14px] leading-relaxed text-ink">{f.content}</p>
+      <p className="mt-2.5 whitespace-pre-wrap text-ui-body-sm leading-relaxed text-ink">{f.content}</p>
       {f.screenshot === "local" && (
         <a href={`${base}/screenshot`} target="_blank" rel="noreferrer" className="mt-2 inline-block">
           <img src={`${base}/screenshot`} alt="Captura do feedback" loading="lazy" className="max-h-48 rounded-control ring-1 ring-line" />
         </a>
       )}
-      {f.screenshot === "feishu" && <p className="mt-2 text-[12.5px] text-ink-4">A captura foi encaminhada junto com o feedback ao grupo interno do Feishu.</p>}
-      {f.screenshot === "gone" && <p className="mt-2 text-[12.5px] text-ink-4">A captura não pôde ser encaminhada ao Feishu e foi apagada.</p>}
+      {f.screenshot === "feishu" && <p className="mt-2 text-ui-caption-lg text-ink-4">A captura foi encaminhada junto com o feedback ao grupo interno do Feishu.</p>}
+      {f.screenshot === "gone" && <p className="mt-2 text-ui-caption-lg text-ink-4">A captura não pôde ser encaminhada ao Feishu e foi apagada.</p>}
       <div className="mt-3 grid gap-2 sm:grid-cols-[180px_1fr_auto] sm:items-start">
         <div className="grid gap-2">
           <Select
@@ -131,7 +131,7 @@ export default function FeedbackAdmin({ loaderData }: Route.ComponentProps) {
         <div className="flex flex-col gap-2">
           <FilterChips
             param="status"
-            options={[{ value: "", label: "Todos", count: total }, ...Object.entries(FEEDBACK_STATUS).map(([k, v]) => ({ value: k, label: v, count: counts[k] ?? 0 }))]}
+            options={[{ value: "", label: "Tudo", count: total }, ...Object.entries(FEEDBACK_STATUS).map(([k, v]) => ({ value: k, label: v, count: counts[k] ?? 0 }))]}
           />
           <FilterChips
             param="kind"
@@ -156,11 +156,11 @@ export default function FeedbackAdmin({ loaderData }: Route.ComponentProps) {
       <Pager page={page} hasMore={rows.length === 50} />
       {bans.length > 0 && (
         <Card className="mt-8" title="Bloqueios de feedback">
-          <ul className="space-y-2 text-[13px]">
+          <ul className="space-y-2 text-ui-label">
             {bans.map((b) => (
               <li key={b.source_hash} className="flex flex-wrap items-center justify-between gap-2">
                 <span>
-                  {b.source_hash.startsWith("email:") ? "E-mail" : "Origem"} · <span className="break-all font-mono text-[12px] text-ink-3">{b.source_hash}</span> · {b.reason} · {b.created_by} · {bj(b.created_at, true)}
+                  {b.source_hash.startsWith("email:") ? "E-mail" : "Origem"} · <span className="break-all font-mono text-ui-caption text-ink-3">{b.source_hash}</span> · {b.reason} · {b.created_by} · {bj(b.created_at, true)}
                   {b.expires_at && <span> · libera em {bj(b.expires_at, true)}</span>}
                 </span>
                 <Button size="sm" tone="ghost" onClick={() => run("DELETE", `/api/admin/feedback-bans/${encodeURIComponent(b.source_hash)}`, undefined, { label: `unban-${b.source_hash}`, success: "Bloqueio removido" })}>
