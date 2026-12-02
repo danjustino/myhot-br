@@ -108,7 +108,7 @@ test('SSR list and visited query variants return offline without another read',a
     await context.setOffline(true);
     await page.goBack();
     await expect(page.getByRole('link',{name:'Categoria ia',exact:true})).toBeVisible({timeout:1500});
-    await expect(page.locator('link[rel=canonical]')).toHaveAttribute('href',origin+'/?category=ai-models');
+    await expect(page.locator('link[rel=canonical]')).toHaveAttribute('href',origin+'/?category=ia');
   }finally{await context.close();}
 });
 
@@ -146,9 +146,9 @@ test('SSR all-pages and report kinds return offline with their own content',asyn
     await context.setOffline(true);await page.goBack();
     await expect(page.getByRole('link',{name:'全部第 1 页',exact:true})).toBeVisible({timeout:1500});
     await context.setOffline(false);await visit(page,origin+'/daily');
-    await page.getByRole('link',{name:'Resumo semanal',exact:true}).click();
+    await page.getByRole('link',{name:'Semanal',exact:true}).click();
     await expect(page.locator('#report-start')).toContainText('Resumo semanal');
-    await context.setOffline(true);await page.getByRole('link',{name:'Resumo diário',exact:true}).click();
+    await context.setOffline(true);await page.getByRole('link',{name:'Diário',exact:true}).click();
     await expect(page.locator('#report-start')).toContainText('Resumo diário',{timeout:1500});
   }finally{await context.close();}
 });
@@ -163,7 +163,7 @@ test('a past month opened on the daily archive does not travel to the weekly pag
     await visit(page,origin+'/daily');
     await page.locator('summary').filter({hasText:'setembro de 2026'}).click();
     await expect(page.getByText('九月三十日的标题',{exact:true})).toBeVisible();
-    await page.getByRole('link',{name:'Resumo semanal',exact:true}).click();
+    await page.getByRole('link',{name:'Semanal',exact:true}).click();
     // Before the fix this is the error boundary: "暂时无法加载" over a 500, with no masthead left at all.
     await expect(page.locator('#report-start')).toContainText('Resumo semanal');
     // A fallback that simply stopped drawing a week's mark would pass the line above and still link a day;
