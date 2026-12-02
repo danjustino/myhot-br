@@ -44,7 +44,8 @@ after(() => web.stop());
 function masthead(html: string): string {
   const header = /<header class="pt-5 lg:pt-0">([\s\S]*?)<\/header>/.exec(html);
   assert.ok(header, "the report masthead is rendered");
-  return header[1]!.replace(/<[^>]+>/g, "");
+  // MyHOT: tags become spaces, so "Edição nº 405" stays apart from the day drawn right after it.
+  return header[1]!.replace(/<[^>]+>/g, " ");
 }
 
 for (const kind of kinds) {
@@ -52,8 +53,8 @@ for (const kind of kinds) {
     const response = await fetch(`${web.origin}/${kind}`);
     assert.equal(response.status, 200, web.logs());
     const visible = masthead(await response.text());
-    assert.match(visible, /第\s*405\s*期/);
-    assert.doesNotMatch(visible, /第\s*400\s*期/);
+    assert.match(visible, /Edição nº\s*405(?!\d)/);
+    assert.doesNotMatch(visible, /Edição nº\s*400(?!\d)/);
   });
 
   test(`the oldest ${kind} issue, outside the navigation, keeps its number`, async () => {
@@ -61,7 +62,7 @@ for (const kind of kinds) {
     assert.ok(!index(kind).some((entry) => entry.key === first));
     const response = await fetch(`${web.origin}/${kind}/${first}`);
     assert.equal(response.status, 200, web.logs());
-    assert.match(masthead(await response.text()), /第\s*1\s*期/);
+    assert.match(masthead(await response.text()), /Edição nº\s*1(?!\d)/);
   });
 
   test(`the ${kind} calendar labels this issue with its own number and makes up none for others`, () => {
@@ -69,30 +70,30 @@ for (const kind of kinds) {
     const { cells } = periodGrid(kind, first, index(kind), 1);
     const current = cells.find((cell) => cell.key === first)!;
     assert.equal(current.state, "current");
-    assert.match(current.label, /第 1 期/);
+    assert.match(current.label, /edição 1\b/);
     const unlisted = cells.find((cell) => cell.key === keys[kind][1])!;
-    assert.doesNotMatch(unlisted.label, /第 \d+ 期/, "an issue the navigation does not list gets no number");
+    assert.doesNotMatch(unlisted.label, /edição \d+/, "an issue the navigation does not list gets no number");
     const stale = periodGrid(kind, first, [{ key: first, issueNumber: 9 }], 10);
-    assert.match(stale.cells.find((cell) => cell.key === first)!.label, /第 10 期/, "the report's own number wins over an older navigation");
+    assert.match(stale.cells.find((cell) => cell.key === first)!.label, /edição 10\b/, "the report's own number wins over an older navigation");
   });
 }
 
 test("the daily archive counts every issue, as the masthead numbers them", async () => {
   const response = await fetch(`${web.origin}/daily/archive`);
   assert.equal(response.status, 200, web.logs());
-  assert.match(masthead(await response.text()), /共\s*405\s*期/);
+  assert.match(masthead(await response.text()), /(?<!\d)405\s+edições/);
 });
 
 // On 2 January 2027 the chip for the 31 December issue read "12月31日" and the 1 January issue's "前一日"
 // link "前一日 · 12月31日": both read as 2027's (KKKKhazix/AIHOT#274).
-test("a day of another Beijing year carries its year in the phone chip and the prev/next links", () => {
+test("a day of another São Paulo year carries its year in the phone chip and the prev/next links", () => {
   const days = ["2027-01-02", "2027-01-01", "2026-12-31"].map((key, i) => ({ key, issueNumber: 402 - i }));
   const chips = recentIssues("daily", archiveGroups("daily", days, "zh"), "2027-01-02", "zh");
   assert.deepEqual(chips.map((c) => c.label), ["Hoje", "1 jan", "31 dez 2026"]);
-  const endOfYear = Date.parse("2026-12-31T23:30:00+08:00");
+  const endOfYear = Date.parse("2026-12-31T23:30:00-03:00");
   assert.equal(neighbourLabel("daily", "2026-12-30", "prev", endOfYear), "Dia anterior · 30 dez");
   assert.equal(neighbourLabel("daily", "2027-01-01", "prev", endOfYear), "Dia anterior · 1 jan 2027");
-  const newYear = Date.parse("2027-01-01T08:00:00+08:00");
+  const newYear = Date.parse("2027-01-01T08:00:00-03:00");
   assert.equal(neighbourLabel("daily", "2026-12-31", "prev", newYear), "Dia anterior · 31 dez 2026");
   assert.equal(neighbourLabel("daily", "2027-01-02", "next", newYear), "Dia seguinte · 2 jan");
 });

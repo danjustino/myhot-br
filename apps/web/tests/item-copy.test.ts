@@ -1,4 +1,4 @@
-// Failure mode: WeChat's in-app browser cannot save downloads, so the article offers "复制 Markdown" there
+// Failure mode: WeChat's in-app browser cannot save downloads, so the article offers "Copiar Markdown" there
 // instead; it copied with the async clipboard, which that browser does not have, and always failed.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -28,7 +28,7 @@ test("article actions support keyboard navigation and return focus on Escape", a
   t.after(() => page.close());
   await visit(page, web.origin + path);
   const trigger = page.getByRole("button", { name: "Mais ações", exact: true }).filter({ visible: true });
-  // With a mouse there is no 分享链接: sharing would only copy the link, which 复制链接 does.
+  // With a mouse there is no Compartilhar link: sharing would only copy the link, which Copiar link does.
   const first = page.getByRole("menuitem", { name: "Gerar imagem para compartilhar", exact: true });
   const second = page.getByRole("menuitem", { name: "Copiar link", exact: true });
   const last = page.getByRole("menuitem", { name: "Exportar Markdown", exact: true });

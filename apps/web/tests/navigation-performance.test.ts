@@ -99,15 +99,15 @@ test('SSR list and visited query variants return offline without another read',a
     await page.goBack();
     await expect(page.getByRole('link',{name:'性能检查文章',exact:true})).toBeVisible({timeout:1500});
     await context.setOffline(false);
-    await page.getByRole('button',{name:/^筛选/}).click();
+    await page.getByRole('button',{name:/^Filtrar/}).click();
     await page.getByRole('link',{name:'IA',exact:true}).click();
-    await expect(page.getByRole('link',{name:'分类 ai-models',exact:true})).toBeVisible();
-    await page.getByRole('button',{name:/^筛选/}).click();
+    await expect(page.getByRole('link',{name:'Categoria ia',exact:true})).toBeVisible();
+    await page.getByRole('button',{name:/^Filtrar/}).click();
     await page.getByRole('link',{name:'Games',exact:true}).click();
-    await expect(page.getByRole('link',{name:'分类 ai-products',exact:true})).toBeVisible();
+    await expect(page.getByRole('link',{name:'Categoria games',exact:true})).toBeVisible();
     await context.setOffline(true);
     await page.goBack();
-    await expect(page.getByRole('link',{name:'分类 ai-models',exact:true})).toBeVisible({timeout:1500});
+    await expect(page.getByRole('link',{name:'Categoria ia',exact:true})).toBeVisible({timeout:1500});
     await expect(page.locator('link[rel=canonical]')).toHaveAttribute('href',origin+'/?category=ai-models');
   }finally{await context.close();}
 });
@@ -161,7 +161,7 @@ test('a past month opened on the daily archive does not travel to the weekly pag
   const context=await chrome.newContext({viewport:{width:1280,height:800}});const page=await context.newPage();
   try{
     await visit(page,origin+'/daily');
-    await page.locator('summary').filter({hasText:'2026 年 9 月'}).click();
+    await page.locator('summary').filter({hasText:'setembro de 2026'}).click();
     await expect(page.getByText('九月三十日的标题',{exact:true})).toBeVisible();
     await page.getByRole('link',{name:'Resumo semanal',exact:true}).click();
     // Before the fix this is the error boundary: "暂时无法加载" over a 500, with no masthead left at all.
@@ -183,16 +183,16 @@ test('a press on a selected link preserves visited data and the next revisit sta
   try{
     await visit(page,origin+'/');
     await page.getByRole('link',{name:'IA',exact:true}).click();
-    await expect(page.getByRole('link',{name:'分类 ai-models',exact:true})).toBeVisible();
+    await expect(page.getByRole('link',{name:'Categoria ia',exact:true})).toBeVisible();
     await page.getByRole('link',{name:'IA',exact:true}).dispatchEvent('pointerdown',{button:0,pointerType:'mouse',isPrimary:true});
     await page.clock.runFor(150);
     await page.getByRole('link',{name:'Games',exact:true}).click();
-    await expect(page.getByRole('link',{name:'分类 ai-products',exact:true})).toBeVisible();
+    await expect(page.getByRole('link',{name:'Categoria games',exact:true})).toBeVisible();
     await page.getByRole('link',{name:'Games',exact:true}).dispatchEvent('pointerdown',{button:0,pointerType:'mouse',isPrimary:true});
     await page.clock.runFor(150);
     const before=requests.length;
     await page.getByRole('link',{name:'IA',exact:true}).click();
-    await expect(page.getByRole('link',{name:'分类 ai-models',exact:true})).toBeVisible();
+    await expect(page.getByRole('link',{name:'Categoria ia',exact:true})).toBeVisible();
     assert.deepEqual(requests.slice(before),[],'neither prefetch nor navigation may evict and reload a still-valid visited page');
   }finally{await context.close();}
 });
