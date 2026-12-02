@@ -168,7 +168,7 @@ test('a past month opened on the daily archive does not travel to the weekly pag
     await expect(page.locator('#report-start')).toContainText('Resumo semanal');
     // A fallback that simply stopped drawing a week's mark would pass the line above and still link a day;
     // the archive column must list the week itself.
-    await expect(page.getByRole('navigation',{name:'周报历史'}).locator('a[href="/weekly/2026-W40"]')).toBeVisible();
+    await expect(page.getByRole('navigation',{name:'Histórico: Resumo semanal'}).locator('a[href="/weekly/2026-W40"]')).toBeVisible();
   }finally{await context.close();}
 });
 
