@@ -34,7 +34,7 @@ import {
 import { CATEGORY_GUIDE, CATEGORY_TAGS, ENTITIES, ENTITY_TAGS, ITEM_TYPES, normalizeTags, TOPIC_TAGS } from "./vocabulary.ts";
 import { promptText, promptVersion } from "./prompts.ts";
 import { originalPostCopy } from "../content/posts.ts";
-import { wordingProblems } from "./wording.ts";
+import { noCjk, wordingProblems } from "./wording.ts";
 
 export { buildMaterial, loadAnalyzeInput, type AnalyzeInputArticle };
 
@@ -141,17 +141,29 @@ export const StructureSchema = z.object({
   fact: FactSchema,
 });
 
-const UnderstandSchema = z.object({
+const CJK_MESSAGE = "texto para o leitor em chinês, japonês ou coreano";
+
+/**
+ * The prompts name the reader fields in Portuguese (titulo, resumo, motivo): "titleZh" led Qwen to answer in
+ * Chinese. Older receipts, replayed, still carry the original names.
+ */
+const ptFields = (o: unknown) => {
+  if (!o || typeof o !== "object" || Array.isArray(o)) return o;
+  const { titulo, resumo, motivo, ...rest } = o as Record<string, unknown>;
+  return { titleZh: titulo, summaryZh: resumo, ...(motivo !== undefined ? { reasonZh: motivo } : {}), ...rest };
+};
+
+const UnderstandSchema = z.preprocess(ptFields, z.object({
   itemType: z.enum(ITEM_TYPES),
   authorRole: z.enum(["principal", "observer", "relayer"]).catch("relayer"),
   // The understanding prompt asks for tags; the public ones come from the structure step.
   tags: z.array(z.string()).max(12).catch([]),
-  editorialJudgment: z.string().max(1000).catch(""),
-  titleZh: z.string().trim().min(1).max(200),
-  summaryZh: z.string().trim().min(1).max(4000),
-});
+  editorialJudgment: z.string().max(1000).refine(noCjk).catch(""),
+  titleZh: z.string().trim().min(1).max(200).refine(noCjk, CJK_MESSAGE),
+  summaryZh: z.string().trim().min(1).max(4000).refine(noCjk, CJK_MESSAGE),
+}));
 
-const SummarizeSchema = z.object({ titleZh: z.string(), summaryZh: z.string(), bodyZh: z.string() });
+const SummarizeSchema = z.object({ titleZh: z.string().refine(noCjk, CJK_MESSAGE), summaryZh: z.string().refine(noCjk, CJK_MESSAGE), bodyZh: z.string() });
 
 const ZH_COUNT = ["zero", "uma", "duas", "três", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez", "onze", "doze"];
 
@@ -371,7 +383,7 @@ export async function runUnderstand(a: AnalyzeInputArticle, opts: StepOpts = {})
 }
 
 export const MEND_SYSTEM = promptText("mend-wording", { reasonLabel: ITEM_COPY.reasonLabel });
-const MendSchema = z.object({ titleZh: z.string().trim().min(1), summaryZh: z.string().trim().min(1), reasonZh: z.string().trim().nullable().catch(null) });
+const MendSchema = z.preprocess(ptFields, z.object({ titleZh: z.string().trim().min(1).refine(noCjk, CJK_MESSAGE), summaryZh: z.string().trim().min(1).refine(noCjk, CJK_MESSAGE), reasonZh: z.string().trim().nullable().refine((s) => s === null || noCjk(s)).catch(null) }));
 
 /**
  * Written copy that uses a word the site keeps from its readers (industry/wording.ts) goes back once, those words

@@ -34,7 +34,7 @@ const provider = await stub(async (_hit, request) => {
   const content = step === "prefilter" ? { label: original ? "BLOCK" : "PASS", reason: "local fixture" }
     : step === "score" ? { attentionScore: SELECTING_SCORE }
     : step === "structure" ? { category: "ia", tags: [], subjects: [], fact: null }
-    : { itemType: "device_launch", authorRole: "principal", tags: ["模型发布"], editorialJudgment: "模型能力提升", titleZh: `新判断 ${T}`, summaryZh: "模型发布并提供评测和价格。" };
+    : { itemType: "device_launch", authorRole: "principal", tags: ["模型发布"], editorialJudgment: "Ganho de capacidade do modelo", titleZh: `Nova avaliação ${T}`, summaryZh: "O modelo foi lançado com avaliações e preço." };
   return { choices: [{ message: { content: JSON.stringify(content) } }] };
 });
 pointModels(provider.url);

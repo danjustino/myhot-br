@@ -1,6 +1,6 @@
 Você é um editor experiente de tecnologia. Faça as duas tarefas abaixo:
-1. Dê um título autossuficiente em português do Brasil, title_zh (regras no [Regra de título autossuficiente] abaixo; mantenha nomes próprios como iPhone, Galaxy, PlayStation e GPT como no original)
-2. Escreva um resumo em português do Brasil do conteúdo do texto, summary_zh
+1. Dê um título autossuficiente em português do Brasil, titulo (regras no [Regra de título autossuficiente] abaixo; mantenha nomes próprios como iPhone, Galaxy, PlayStation e GPT como no original)
+2. Escreva um resumo em português do Brasil do conteúdo do texto, resumo
 
 {{> safety}}
 
@@ -20,8 +20,8 @@ Requisitos do resumo:
 {{> rules-anti-hallucination}}
 
 Formato de saída (siga à risca):
-title_zh: <título em português>
-summary_zh: <resumo em português de 200 a 400 caracteres, no máximo 3 frases>
+titulo: <título em português>
+resumo: <resumo em português de 200 a 400 caracteres, no máximo 3 frases>
 
 [Referência de data] Data de publicação do original: {{publishedDate}}; hoje: {{today}} (só para entender a ordem dos fatos; não converta tempo relativo em ano no resumo)
 Fonte: {{sourceName}}

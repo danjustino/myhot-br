@@ -22,8 +22,8 @@ const provider = await stub((_hit, req) => {
   const content = step === "prefilter" ? { label: "UNKNOWN", reason: "No standalone text evidence" }
     : step === "score" ? { attentionScore: req.body.includes("high-score") ? SELECTING_SCORE : 12 }
     : step === "structure" ? { category: "software", tags: [], subjects: [], scope: "single", fact: null }
-    : step === "understand" ? { itemType: "product_update", authorRole: "principal", tags: [], editorialJudgment: "产品更新", titleZh: "实际正文标题", summaryZh: "这是实际正文的中文摘要。" }
-    : "title_zh: 实际正文标题\nbody_zh: 这是实际正文的中文摘要。";
+    : step === "understand" ? { itemType: "product_update", authorRole: "principal", tags: [], editorialJudgment: "Atualização de produto", titleZh: "Título do texto real", summaryZh: "Este é o resumo em português do texto real." }
+    : "titulo: Título do texto real\ncorpo: Este é o resumo em português do texto real.";
   return { choices: [{ message: { content: typeof content === "string" ? content : JSON.stringify(content) } }] };
 });
 pointModels(provider.url);
@@ -116,7 +116,7 @@ test("real text containing links and a fetched X Article keep their normal writi
     assert.ok(requests.slice(start).includes("summarize"), `${name}: real material is still translated`);
     await publishArticle(id, released());
     const [p] = await sql`SELECT summary FROM publications WHERE article_id=${id}`;
-    assert.equal(p!.summary, "这是实际正文的中文摘要。");
+    assert.equal(p!.summary, "Este é o resumo em português do texto real.");
   }
 });
 

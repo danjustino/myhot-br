@@ -20,8 +20,8 @@ Requisitos do resumo:
 {{> rules-anti-hallucination}}
 
 Formato de saída (siga à risca):
-title_zh: <título em português de 30 a 60 caracteres>
-summary_zh: <resumo em português de 200 a 400 caracteres, no máximo 3 frases>
+titulo: <título em português de 30 a 60 caracteres>
+resumo: <resumo em português de 200 a 400 caracteres, no máximo 3 frases>
 
 Fonte: {{sourceName}}
 {{identity}}

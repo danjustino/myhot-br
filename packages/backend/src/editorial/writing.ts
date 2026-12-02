@@ -307,7 +307,11 @@ export function stripEcho(text: string): string {
   return lines.join("\n").trim();
 }
 
-/** `title_zh:` / `summary_zh:` / `body_zh:` lines, with fallbacks for answers that drop the labels. */
+/**
+ * `titulo:` / `resumo:` / `corpo:` lines, with fallbacks for answers that drop the labels. The original
+ * `title_zh:` / `summary_zh:` / `body_zh:` still parse; the prompts dropped them because "_zh" led Qwen into Chinese.
+ */
+const LABEL = /^(title_zh|summary_zh|body_zh|t[ií]tulo|resumo|corpo)\s*[:：]/i;
 export function parseTranslateOutput(text: string): { titleZh: string; summaryZh: string; bodyZh: string } {
   let titleZh = "";
   let summaryZh = "";
@@ -318,11 +322,11 @@ export function parseTranslateOutput(text: string): { titleZh: string; summaryZh
   const lines = text.split(/\r?\n/);
   for (let i = 0; i < lines.length; i += 1) {
     const t = lines[i]!.trim();
-    const title = t.match(/^title_zh\s*[:：]\s*(.*)$/);
+    const title = t.match(/^(?:title_zh|t[ií]tulo)\s*[:：]\s*(.*)$/i);
     if (title) { titleZh = title[1]!.trim(); titleLine = i; continue; }
-    const summary = t.match(/^summary_zh\s*[:：]\s*(.*)$/);
+    const summary = t.match(/^(?:summary_zh|resumo)\s*[:：]\s*(.*)$/i);
     if (summary) { summaryZh = summary[1]!.trim(); summaryLine = i; continue; }
-    const body = t.match(/^body_zh\s*[:：]\s*(.*)$/);
+    const body = t.match(/^(?:body_zh|corpo)\s*[:：]\s*(.*)$/i);
     if (body) { bodyZh = body[1]!.trim(); bodyLine = i; continue; }
   }
   // A title without a labelled summary or body: the lines after it are the summary.
@@ -336,7 +340,7 @@ export function parseTranslateOutput(text: string): { titleZh: string; summaryZh
     for (let i = summaryLine + 1; i < lines.length; i += 1) {
       const t = lines[i]!.trim();
       if (!t) continue;
-      if (/^(title_zh|summary_zh|body_zh)\s*[:：]/.test(t)) break;
+      if (LABEL.test(t)) break;
       more.push(t);
     }
     const parts = [summaryZh, ...more].filter(Boolean);
@@ -346,7 +350,7 @@ export function parseTranslateOutput(text: string): { titleZh: string; summaryZh
   if (bodyLine >= 0) {
     const more: string[] = [];
     for (let i = bodyLine + 1; i < lines.length; i += 1) {
-      if (/^(title_zh|summary_zh|body_zh)\s*[:：]/.test(lines[i]!.trim())) break;
+      if (LABEL.test(lines[i]!.trim())) break;
       more.push(lines[i]!);
     }
     while (more.length && more[more.length - 1]!.trim() === "") more.pop();

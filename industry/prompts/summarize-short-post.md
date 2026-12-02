@@ -13,8 +13,8 @@ Traduza o post abaixo para o português do Brasil e dê um título em português
 {{> rules-anti-hallucination}}
 
 Formato de saída (siga à risca):
-title_zh: <título em português de 30 a 50 caracteres>
-body_zh: <tradução em português>
+titulo: <título em português de 30 a 50 caracteres>
+corpo: <tradução em português>
 
 Fonte: {{sourceName}}
 {{identity}}

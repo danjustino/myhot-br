@@ -8,4 +8,4 @@
 
 {{> rules-answer-first-summary}}
 
-No final, devolva só os seis campos itemType, authorRole, tags, editorialJudgment, titleZh, summaryZh. A regra de resposta primeiro só descreve como escrever o summaryZh; não acrescente um campo answer.
+No final, devolva só os seis campos itemType, authorRole, tags, editorialJudgment, titulo, resumo. A regra de resposta primeiro só descreve como escrever o resumo; não acrescente um campo answer.

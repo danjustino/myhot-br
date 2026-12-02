@@ -3,6 +3,10 @@
 import { READER_WORDING } from "@aihot/industry/wording";
 import { ITEM_COPY } from "@aihot/site";
 
+/** Reader copy is Portuguese; a model that drifts into Chinese, Japanese or Korean (Qwen does) is asked again. */
+const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+export const noCjk = (s: string) => !CJK.test(s);
+
 export interface ReaderCopy {
   titleZh: string;
   summaryZh: string;

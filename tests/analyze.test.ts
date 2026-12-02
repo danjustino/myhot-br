@@ -65,22 +65,22 @@ const provider = await stub(async (_hit, req) => {
   if (step === "score") return answer({ attentionScore: scoreAnswers[marker]?.shift() ?? SELECTING_SCORE });
   // Copy with a word a site keeps from readers (added to the pack's list below), and its mended form: whole (WORDY),
   // refused by the provider, with a number changed, or with as many such words as before.
-  if (step === "understand" && WORDY.includes(marker)) return answer({ itemType: ITEM_TYPES[0], authorRole: "principal", tags: [], editorialJudgment: `理由里有禁用词 ${marker}`, titleZh: `标题里有禁用词 ${marker}`, summaryZh: `${marker} 的摘要。第二句补充 3 个数字。` });
+  if (step === "understand" && WORDY.includes(marker)) return answer({ itemType: ITEM_TYPES[0], authorRole: "principal", tags: [], editorialJudgment: `motivo com palavra-proibida ${marker}`, titleZh: `título com palavra-proibida ${marker}`, summaryZh: `${marker} resumo. Segunda frase com 3 números.` });
   // A refusal in a provider's own words: each provider words its own, and the same request would meet it again.
   if (step === "wording" && marker === "REFUSAL") return new Reply(400, { error: { message: "request refused", type: "invalid_request_error" } });
   if (step === "wording") {
-    const unmended = marker === "UNMENDED" ? "有禁用词" : "换了说法";
-    return answer({ titleZh: `标题里${unmended} ${marker}`, summaryZh: `${marker} 的摘要。第二句补充 ${marker === "RENUMBER" ? 4 : 3} 个数字。`, reasonZh: `理由里${unmended} ${marker}` });
+    const unmended = marker === "UNMENDED" ? "com palavra-proibida" : "com outra expressão";
+    return answer({ titleZh: `título ${unmended} ${marker}`, summaryZh: `${marker} resumo. Segunda frase com ${marker === "RENUMBER" ? 4 : 3} números.`, reasonZh: `motivo ${unmended} ${marker}` });
   }
   if (step === "understand") {
     if (marker === "SENSITIVE") return new Reply(400, { contentFilter: [{ level: 1, role: "user" }], error: { code: "1301", message: "系统检测到输入或生成内容可能包含不安全或敏感内容" } });
-    return answer({ itemType: "device_launch", authorRole: "principal", tags: ["模型发布", "开源", "Agent", "不存在的标签"], editorialJudgment: `理由 ${marker}`, titleZh: `理解标题 ${marker}`, summaryZh: `理解摘要 ${marker}。第二句补充一个关键数字。` });
+    return answer({ itemType: "device_launch", authorRole: "principal", tags: ["模型发布", "开源", "Agent", "不存在的标签"], editorialJudgment: `motivo ${marker}`, titleZh: `título entendido ${marker}`, summaryZh: `resumo entendido ${marker}. Segunda frase com um número-chave.` });
   }
   if (step === "structure") {
     if (marker === "BAD_STRUCT") return answer("invalid output");
     return answer({ category: "ia", tags: ["IA", "IA generativa"], subjects: ["openai", "unknown-co"], scope: "single", fact: { title: `事实 ${marker}`, subject: "某公司", action: "发布", object: "模型", occurredAt: null, evidence: "a lab released a model", conditions: [] } });
   }
-  return answer(`title_zh: 翻译标题 ${marker}\nsummary_zh: 翻译摘要 ${marker}。第二句补充影响。`);
+  return answer(`title_zh: título traduzido ${marker}\nsummary_zh: resumo traduzido ${marker}. Segunda frase sobre o impacto.`);
 });
 pointModels(provider.url);
 
@@ -118,7 +118,7 @@ test("a selected item: prefilter, two scores, the content understanding and the 
   assert.deepEqual([res!.output!.selected, res!.output!.score], [true, T1 + 1], `${T1 + 3} + ${T1 - 1} >= 2 × ${T1}; the mean is shown`);
   assert.deepEqual(calls("CLEAR").sort(), ["prefilter", "score", "score", "structure", "understand"]);
   const r = await row(id);
-  assert.deepEqual([r.title_zh, r.reason_zh, r.category, r.receipt_ids.length], ["理解标题 CLEAR", "理由 CLEAR", "ia", 5]);
+  assert.deepEqual([r.title_zh, r.reason_zh, r.category, r.receipt_ids.length], ["título entendido CLEAR", "motivo CLEAR", "ia", 5]);
   // Failure case: the writer's independent labels contradict the structural category.
   assert.deepEqual(r.tags, ["IA", "IA generativa", "OpenAI"], "category and tags come from the same structural judgement, plus the verified subject tag");
   assert.deepEqual(r.subjects, ["openai"]);
@@ -131,15 +131,15 @@ test("a selected item: prefilter, two scores, the content understanding and the 
 
 test("a word the site keeps from readers goes back once to be changed; copy without one is not sent", async () => {
   // A word only this test bans: the pack's list is the site's own (empty in the template).
-  (READER_WORDING as Array<readonly [RegExp, string]>).push([/禁用词/u, "换一个说法"]);
+  (READER_WORDING as Array<readonly [RegExp, string]>).push([/palavra-proibida/u, "troque a expressão"]);
   try {
     const id = await article("WORDY");
     await analyzeArticle(id);
     assert.equal(calls("WORDY").filter((s) => s === "wording").length, 1);
     const r = await row(id);
-    assert.deepEqual([r.title_zh, r.reason_zh], ["标题里换了说法 WORDY", "理由里换了说法 WORDY"], "the mended copy is stored");
+    assert.deepEqual([r.title_zh, r.reason_zh], ["título com outra expressão WORDY", "motivo com outra expressão WORDY"], "the mended copy is stored");
     const sent = requests.find((q) => q.marker === "WORDY" && q.step === "wording")!;
-    assert.ok(sent.user.includes("O título usou “禁用词”") && sent.user.includes(`${ITEM_COPY.reasonLabel} usou “禁用词”`), "each use named");
+    assert.ok(sent.user.includes("O título usou “palavra-proibida”") && sent.user.includes(`${ITEM_COPY.reasonLabel} usou “palavra-proibida”`), "each use named");
     assert.ok(!requests.some((q) => q.step === "wording" && q.marker !== "WORDY"), "the other items' copy uses none");
   } finally {
     (READER_WORDING as Array<readonly [RegExp, string]>).pop();
@@ -147,13 +147,13 @@ test("a word the site keeps from readers goes back once to be changed; copy with
 });
 
 test("the first copy stands when the provider refuses the mend, the mend changes a number or leaves as many such words", async () => {
-  (READER_WORDING as Array<readonly [RegExp, string]>).push([/禁用词/u, "换一个说法"]);
+  (READER_WORDING as Array<readonly [RegExp, string]>).push([/palavra-proibida/u, "troque a expressão"]);
   try {
     for (const marker of ["REFUSAL", "RENUMBER", "UNMENDED"]) {
       const id = await article(marker);
       await analyzeArticle(id);
       const r = await row(id);
-      assert.deepEqual([r.title_zh, r.reason_zh], [`标题里有禁用词 ${marker}`, `理由里有禁用词 ${marker}`], `${marker}: the first copy is stored`);
+      assert.deepEqual([r.title_zh, r.reason_zh], [`título com palavra-proibida ${marker}`, `motivo com palavra-proibida ${marker}`], `${marker}: the first copy is stored`);
       assert.equal(calls(marker).filter((s) => s === "wording").length, 1, `${marker}: mended once`);
       const [receipt] = await sql<{ status: string }[]>`SELECT status FROM receipts WHERE purpose = 'mend_wording' AND subject LIKE ${`article:${id}@%`}`;
       assert.equal(receipt!.status, marker === "REFUSAL" ? "failed" : "completed", `${marker}: the mend's receipt`);
@@ -199,10 +199,10 @@ test("structure retains grounded conditions, rejects invented or unseen quotes, 
 
 test("a near-selected item is written like a selected one; below the floor it is translated", async () => {
   const near = await analyzeArticle(await article("RESCUE"));
-  assert.deepEqual([near!.output!.selected, near!.output!.reasonZh], [false, "理由 RESCUE"], `${FLOOR + 1} + ${FLOOR} > 2 × ${FLOOR}`);
+  assert.deepEqual([near!.output!.selected, near!.output!.reasonZh], [false, "motivo RESCUE"], `${FLOOR + 1} + ${FLOOR} > 2 × ${FLOOR}`);
   const lowId = await article("LOW");
   const low = await analyzeArticle(lowId);
-  assert.deepEqual([low!.output!.selected, low!.output!.titleZh, low!.output!.reasonZh], [false, "翻译标题 LOW", null]);
+  assert.deepEqual([low!.output!.selected, low!.output!.titleZh, low!.output!.reasonZh], [false, "título traduzido LOW", null]);
   assert.deepEqual(calls("LOW").sort(), ["prefilter", "score", "score", "structure", "summarize"]);
   assert.deepEqual((await row(lowId)).tags, ["IA", "IA generativa", "OpenAI"], "structure tags");
 });
@@ -214,7 +214,7 @@ test("the prefilter's BLOCK stops everything; UNKNOWN with material goes on like
   // An UNKNOWN with material is judged and written like a PASS, up to 精选 (T1 + T1 + 2 ≥ 2 × T1).
   const vagueId = await article("VAGUE");
   const vague = await analyzeArticle(vagueId);
-  assert.deepEqual([vague!.output!.relevance, vague!.output!.selected, vague!.output!.titleZh], ["pass", true, "理解标题 VAGUE"]);
+  assert.deepEqual([vague!.output!.relevance, vague!.output!.selected, vague!.output!.titleZh], ["pass", true, "título entendido VAGUE"]);
   assert.equal((await row(vagueId)).output.prefilter.label, "UNKNOWN", "the prefilter's own answer stays on record");
   // Nothing but a title and no page to fetch: it waits for material without a model call.
   const bare = await analyzeArticle(await article("BARE", { bodyText: null, excerpt: null, bodyStatus: "none" }));
@@ -250,7 +250,7 @@ test("a short post in Portuguese is its own copy; a content-filter refusal is tr
   assert.deepEqual([post!.output!.titleZh, post!.output!.summaryZh], [text, text]);
   assert.ok(!calls("POSTPT").includes("summarize"), "no translation call");
   const sensitive = await analyzeArticle(await article("SENSITIVE"));
-  assert.deepEqual([sensitive!.output!.selected, sensitive!.output!.titleZh], [true, "翻译标题 SENSITIVE"]);
+  assert.deepEqual([sensitive!.output!.selected, sensitive!.output!.titleZh], [true, "título traduzido SENSITIVE"]);
   assert.deepEqual(calls("SENSITIVE").filter((s) => s === "understand" || s === "summarize"), ["understand", "summarize"]);
 });
 
