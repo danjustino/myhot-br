@@ -41,7 +41,7 @@ const noInternals = (lang: Locale) => (lang === "en" ? NO_INTERNALS_EN : NO_INTE
 /** What an MCP answer tells the agent to pass next; in English, lang "en" with it, so the next answer is English too. */
 const nextArgs = (args: string, lang: Locale) => (lang === "en" ? `${args}, lang="en"` : args);
 /** Times in English answers: the Beijing clock, named. */
-const BEIJING_EN = "Beijing time (UTC+8)";
+const BEIJING_EN = "Brasília time (UTC-3)";
 const REASON_EN = ENGLISH?.reasonLabel ?? ITEM_COPY.reasonLabel;
 
 /** Heading and notes, the external data fenced off as data, then how to present it. */
@@ -416,7 +416,7 @@ export function agentGuide(lang: Locale = "zh"): string {
     ),
     t(
       `- Título com link para o ${SITE.name}, com a fonte e o horário de Brasília; dê o link do original quando o usuário pedir a fonte.`,
-      `- Link titles to ${SITE.name} and give the source and the Beijing time (UTC+8); give the original link when the user asks for the source.`,
+      `- Link titles to ${SITE.name} and give the source and the Brasília time (UTC-3); give the original link when the user asks for the source.`,
     ),
     `- ${noInternals(lang)}`,
     t(

@@ -132,9 +132,9 @@ test("every topic has a page; unknown topics have none, and a page past the end 
   assert.equal(await loadTopicPage("not-a-topic", 1, new Date()), null);
   assert.equal(await loadTopicPage("tesla", 2, new Date()), null);
   for (const base of ["/api/site", ...(ENGLISH ? ["/api/site/en"] : [])]) {
-    const past = await app.inject({ method: "GET", url: `${base}/topics/cursor?page=2` });
+    const past = await app.inject({ method: "GET", url: `${base}/topics/smartphones?page=2` });
     assert.equal(past.statusCode, 307, "for now, not for good");
-    assert.equal(past.headers.location, `${base}/topics/cursor?page=1`);
+    assert.equal(past.headers.location, `${base}/topics/smartphones?page=1`);
     assert.deepEqual(JSON.parse(past.body), { mergedInto: "1" });
     assert.equal((await app.inject({ method: "GET", url: `${base}/topics/not-a-topic?page=2` })).statusCode, 404);
   }
@@ -155,27 +155,27 @@ test("a topic page shows an event's day as one row, led and counted as home lead
     // 10:00 Beijing three days ago and the hours after it: one Beijing day.
     const base = beijingMidnight(beijingDate(new Date(Date.now() - 3 * 86_400_000))).getTime() + 10 * 3600_000;
     const at = (h: number) => new Date(base + h * 3600_000);
-    const zhipu = (title: string) => ({ title: `${title} ${T}`, subjects: ["zhipu"] });
+    const motorola = (title: string) => ({ title: `${title} ${T}`, subjects: ["motorola"] });
     // An event the topic keeps whole: the launch (two sources), its listing, and the owner's article on the launch.
     const whole = await story(`GLM ${T}`);
     const launch = await fact(whole.id, "launch"), listing = await fact(whole.id, "listing");
-    const released = await report({ ...zhipu("智谱发布 GLM-6"), source: OFFICIAL, at: at(0), fact: launch });
-    const covered = await report({ ...zhipu("智谱 GLM-6 上线"), at: at(1), fact: launch });
-    const listed = await report({ ...zhipu("智谱 GLM-6 上架第三方平台"), at: at(2), fact: listing });
-    const reviewed = await report({ ...zhipu("实测智谱 GLM-6"), source: own, at: at(3), fact: launch });
+    const released = await report({ ...motorola("智谱发布 GLM-6"), source: OFFICIAL, at: at(0), fact: launch });
+    const covered = await report({ ...motorola("智谱 GLM-6 上线"), at: at(1), fact: launch });
+    const listed = await report({ ...motorola("智谱 GLM-6 上架第三方平台"), at: at(2), fact: listing });
+    const reviewed = await report({ ...motorola("实测智谱 GLM-6"), source: own, at: at(3), fact: launch });
     // An event the topic keeps part of: home leads that day with a fact outside the topic.
     const partial = await story(`Gemini ${T}`);
-    const big = await fact(partial.id, "google"), small = await fact(partial.id, "zhipu");
+    const big = await fact(partial.id, "google"), small = await fact(partial.id, "motorola");
     const google = await report({ title: `Google 发布 Gemini 新版 ${T}`, subjects: ["google"], source: OFFICIAL, at: at(4), fact: big });
     await report({ title: `Gemini 新版上线 ${T}`, subjects: ["google"], at: at(5), fact: big });
-    const joined = await report({ ...zhipu("智谱接入 Gemini 新版"), at: at(6), fact: small });
+    const joined = await report({ ...motorola("智谱接入 Gemini 新版"), at: at(6), fact: small });
     // Reports of other days, one row each: 21 seats in 20 rows, one page as rows (two as seats were).
-    for (let i = 1; i <= 17; i++) await report({ ...zhipu(`智谱动态 ${i}`), at: at(-24 * i) });
+    for (let i = 1; i <= 17; i++) await report({ ...motorola(`智谱动态 ${i}`), at: at(-24 * i) });
 
-    const first = await page("zhipu");
+    const first = await page("motorola");
     const rows = new Map<string, TopicPageRow>();
     for (let p = 1; p <= first.pageCount; p++) {
-      const data = p === 1 ? first : await page("zhipu", p);
+      const data = p === 1 ? first : await page("motorola", p);
       data.items.forEach((it, i) => rows.set(it.id, data.rows![i]!));
     }
     const now = new Date();
@@ -192,6 +192,6 @@ test("a topic page shows an event's day as one row, led and counted as home lead
     assert.equal(rows.size, 20);
     assert.equal(first.topic.total, 20, "the total counts rows");
     assert.equal(first.pageCount, 1, "pages count rows");
-    assert.equal(await loadTopicPage("zhipu", 2, new Date()), null);
+    assert.equal(await loadTopicPage("motorola", 2, new Date()), null);
   } finally { installModules([]); }
 });

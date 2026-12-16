@@ -103,35 +103,35 @@ test("a day of another São Paulo year carries its year in the phone chip and th
   assert.equal(neighbourLabel("daily", "2027-01-02", "next", newYear), "Dia seguinte · 2 jan");
 });
 
-test("daily masthead displays the Beijing coverage window in Chinese and English, including across years", async () => {
+test("daily masthead displays the São Paulo coverage window in Portuguese and English, including across years", async () => {
   assert.equal(
     dailyWindowLabel("2026-12-07T00:00:00.000Z", "2026-12-08T00:00:00.000Z", "zh"),
-    "收录 12月7日 08:00 — 12月8日 08:00",
+    "Cobre de 6 dez, 21:00, a 7 dez, 21:00",
   );
   assert.equal(
     dailyWindowLabel("2026-12-07T00:00:00.000Z", "2026-12-08T00:00:00.000Z", "en"),
-    "Covers Dec 7, 08:00 – Dec 8, 08:00 (GMT+8)",
+    "Covers Dec 6, 21:00 – Dec 7, 21:00 (GMT-3)",
   );
   assert.equal(
-    dailyWindowLabel("2026-12-31T00:00:00.000Z", "2027-01-01T00:00:00.000Z", "zh"),
-    "收录 2026年12月31日 08:00 — 1月1日 08:00",
+    dailyWindowLabel("2027-01-01T00:00:00.000Z", "2027-01-02T00:00:00.000Z", "zh"),
+    "Cobre de 31 dez 2026, 21:00, a 1 jan, 21:00",
   );
   assert.equal(
-    dailyWindowLabel("2026-12-31T00:00:00.000Z", "2027-01-01T00:00:00.000Z", "en"),
-    "Covers Dec 31, 2026, 08:00 – Jan 1, 08:00 (GMT+8)",
+    dailyWindowLabel("2027-01-01T00:00:00.000Z", "2027-01-02T00:00:00.000Z", "en"),
+    "Covers Dec 31, 2026, 21:00 – Jan 1, 21:00 (GMT-3)",
   );
   const first = keys.daily[0]!; // 2020-01-06
   const zhRes = await fetch(`${web.origin}/daily/${first}`);
   assert.equal(zhRes.status, 200, web.logs());
-  assert.match(masthead(await zhRes.text()), /收录 1月5日 08:00 — 1月6日 08:00/);
+  assert.match(masthead(await zhRes.text()), /Cobre de 4 jan, 21:00, a 5 jan, 21:00/);
   if (ENGLISH !== null) {
     const enRes = await fetch(`${web.origin}/en/daily/${first}`);
     assert.equal(enRes.status, 200, web.logs());
-    assert.match(masthead(await enRes.text()), /Covers Jan 5, 08:00 – Jan 6, 08:00 \(GMT\+8\)/);
+    assert.match(masthead(await enRes.text()), /Covers Jan 4, 21:00 – Jan 5, 21:00 \(GMT-3\)/);
   }
   const weeklyRes = await fetch(`${web.origin}/weekly/${keys.weekly[0]!}`);
   assert.equal(weeklyRes.status, 200, web.logs());
-  assert.doesNotMatch(masthead(await weeklyRes.text()), /收录/);
+  assert.doesNotMatch(masthead(await weeklyRes.text()), /Cobre de/);
 });
 
 test("trimReportForLoader preserves exact linkMentions output across deduplicated lead stories, perText caps, and holder spans", () => {

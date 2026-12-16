@@ -130,7 +130,7 @@ export function dateMark(kind: ReportKind, key: string, locale: Locale): { figur
   return { figure: key.slice(5, 7), top: key.slice(0, 4), bottom: t(CN[Number(key.slice(5, 7))]!, monthEn(key)) };
 }
 
-/** "收录 12月7日 08:00 — 12月8日 08:00" / "Covers Dec 7, 08:00 – Dec 8, 08:00 (GMT+8)" for a daily's masthead. */
+/** "Cobre de 6 dez, 21:00, a 7 dez, 21:00" / "Covers Dec 6, 21:00 – Dec 7, 21:00 (GMT-3)" for a daily's masthead. */
 export function dailyWindowLabel(windowStart: string | undefined, windowEnd: string | undefined, locale: Locale = "zh"): string | null {
   if (!windowStart || !windowEnd) return null;
   const startMs = Date.parse(windowStart);
@@ -143,7 +143,7 @@ export function dailyWindowLabel(windowStart: string | undefined, windowEnd: str
   const t = translator(locale);
   return t(
     `Cobre de ${engineMonthDay(startDay, endDay)}, ${startTime}, a ${engineMonthDay(endDay)}, ${endTime}`,
-    `Covers ${monthDayEn(startDay, endDay)}, ${startTime} – ${monthDayEn(endDay)}, ${endTime} (GMT+8)`,
+    `Covers ${monthDayEn(startDay, endDay)}, ${startTime} – ${monthDayEn(endDay)}, ${endTime} (GMT-3)`,
   );
 }
 

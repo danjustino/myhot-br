@@ -107,7 +107,7 @@ function pastEdge(width: number): string[] {
 
 /** The boxes around the open 更多 panel, below the page itself, that clip what they hold or keep a fixed box inside them. */
 function confiners(): string[] {
-  const panel = document.querySelector('[role="dialog"][aria-label="更多"]')!;
+  const panel = document.querySelector('[role="dialog"][aria-label="Mais"]')!;
   const out: string[] = [];
   for (let box = panel.parentElement; box && box !== document.body; box = box.parentElement) {
     const s = getComputedStyle(box);
@@ -133,12 +133,12 @@ for (const engine of ["Chromium", "WebKit"] as const) test(`${engine}: the sideb
     const page = await context.newPage();
     await visit(page, web.origin + "/");
     await expect(page.getByRole("link", { name: "代表文章", exact: true })).toBeVisible();
-    const sidebar = page.locator("aside").filter({ has: page.getByRole("button", { name: "更多", exact: true }) });
+    const sidebar = page.locator("aside").filter({ has: page.getByRole("button", { name: "Mais", exact: true }) });
     assert.equal(await sidebar.evaluate((el) => getComputedStyle(el).overflowY), "auto", "the sidebar scrolls in this window");
     // The reader scrolls down to 更多 first; a scroll after the tap would close the panel again.
     await sidebar.evaluate((el) => new Promise((done) => { el.scrollTop = el.scrollHeight; requestAnimationFrame(() => requestAnimationFrame(done)); }));
-    await page.getByRole("button", { name: "更多", exact: true }).click();
-    const panel = page.getByRole("dialog", { name: "更多" });
+    await page.getByRole("button", { name: "Mais", exact: true }).click();
+    const panel = page.getByRole("dialog", { name: "Mais" });
     await expect(panel).toBeVisible();
     assert.deepEqual(await page.evaluate(confiners), []);
     const box = (await panel.boundingBox())!;

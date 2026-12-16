@@ -152,7 +152,7 @@ export default function AllPage() {
           <span className="text-ui-caption text-ink-4">
             {t(
               <>Encontrados: <span className="num">{found}</span> resultados · atualizado em <span className="num">{updated}</span></>,
-              <><span className="num">{found}</span> {data.total === 1 ? "result" : "results"} · updated <span className="num">{updated}</span> GMT+8</>,
+              <><span className="num">{found}</span> {data.total === 1 ? "result" : "results"} · updated <span className="num">{updated}</span> GMT-3</>,
             )}
           </span>
         </div>

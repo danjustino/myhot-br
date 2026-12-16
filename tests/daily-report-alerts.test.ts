@@ -155,6 +155,6 @@ test("missed hot stories with <= 1 editorial source surface as an agent-only fol
   }
   const overflow = (await collectFindings(nowMs)).find((f) => f.key === "hot.blind-spot");
   assert.ok(overflow);
-  assert.match(overflow.title, /^6 条/);
-  assert.match(overflow.detail ?? "", new RegExp(`另 1 条（s=${extraStories[5]}）`));
+  assert.match(overflow.title, /^6 evento/);
+  assert.match(overflow.detail ?? "", new RegExp(`mais 1 \\(s=${extraStories[5]}\\)`));
 });

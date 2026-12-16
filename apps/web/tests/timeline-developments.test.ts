@@ -111,8 +111,8 @@ test("desktop: the developments stay folded behind one toggle beside the other r
   try {
     await visit(page, `${origin}/`);
     const row = page.locator("article", { has: page.getByRole("heading", { name: "官方发布新模型" }) });
-    const toggle = row.getByRole("button", { name: "2 条进展" }).filter({ visible: true });
-    const sources = row.getByRole("button", { name: "另外 3 家也报道了" }).filter({ visible: true });
+    const toggle = row.getByRole("button", { name: "2 desdobramentos" }).filter({ visible: true });
+    const sources = row.getByRole("button", { name: "Mais 3 veículo(s) também noticiaram" }).filter({ visible: true });
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
     // Folded, the list takes no room and no focus, but its links are in the page for a crawler to follow.
     const folded = row.locator("div[inert]", { has: page.locator("a[href='/items/dev-search']") });
@@ -120,7 +120,7 @@ test("desktop: the developments stay folded behind one toggle beside the other r
     assert.equal((await folded.boundingBox())!.height, 0, "folded until asked for");
     const [a, b] = [await toggle.boundingBox(), await sources.boundingBox()];
     assert.ok(a && b && Math.abs(a.y - b.y) < 2 && a.x < b.x, "the two toggles share one line");
-    assert.equal(await page.locator("article", { has: page.getByRole("heading", { name: "另一条新闻" }) }).getByRole("button", { name: /条进展/ }).count(), 0);
+    assert.equal(await page.locator("article", { has: page.getByRole("heading", { name: "另一条新闻" }) }).getByRole("button", { name: /desdobramento/ }).count(), 0);
 
     await toggle.click();
     const listed = row.getByRole("link", { name: /^模型/ }).filter({ visible: true });
@@ -134,14 +134,14 @@ test("desktop: the developments stay folded behind one toggle beside the other r
     assert.equal(await row.getByRole("link", { name: "模型接入搜索", exact: true }).count(), 1, "a development is named once, not again among the other reports");
     // With its development named, a row that has no other report offers none.
     const lone = page.locator("article", { has: page.getByRole("heading", { name: "只有一条进展的事" }) });
-    await expect(lone.getByRole("button", { name: "1 条进展" }).filter({ visible: true })).toBeVisible();
+    await expect(lone.getByRole("button", { name: "1 desdobramento" }).filter({ visible: true })).toBeVisible();
     assert.equal(await lone.getByRole("button", { name: /报道/ }).filter({ visible: true }).count(), 0);
 
     // The list is read again under the open panels and the row folds one more fact: its other reports are
     // read at their new address, not left as an open panel with nothing in it.
     grown = true;
     await page.getByRole("link", { name: /首页$/ }).filter({ visible: true }).first().click();
-    await expect(row.getByRole("button", { name: "3 条进展" }).filter({ visible: true })).toHaveAttribute("aria-expanded", "true");
+    await expect(row.getByRole("button", { name: "3 desdobramentos" }).filter({ visible: true })).toHaveAttribute("aria-expanded", "true");
     await expect(row.getByRole("link", { name: "评测后的新报道", exact: true })).toBeVisible();
     assert.deepEqual(reportQueries.splice(0), ["f-listing,f-search,f-review"]);
     assert.equal(await row.getByRole("link", { name: "模型的第三方评测", exact: true }).count(), 1);
@@ -162,18 +162,18 @@ test("phone: one button opens a sheet with the developments first and the other 
   try {
     await visit(page, `${origin}/`);
     const row = page.locator("article", { has: page.getByRole("heading", { name: "官方发布新模型" }) });
-    await row.getByRole("button", { name: "2 条进展 · 另外 3 家也报道了" }).click();
+    await row.getByRole("button", { name: "2 desdobramentos · Mais 3 veículo(s) também noticiaram" }).click();
     // The sheet by its title: the page keeps other dialogs of its own in the document.
-    const sheet = page.getByRole("dialog", { name: "这件事的进展和其他报道", exact: true });
+    const sheet = page.getByRole("dialog", { name: "Desdobramentos e outras matérias sobre o assunto", exact: true });
     await expect(sheet).toBeVisible();
     await expect(sheet.getByRole("link", { name: /媒体跟进报道/ })).toBeVisible();
     const titles = await sheet.locator("li a[href^='/items/'] span.line-clamp-2").allTextContents();
     assert.deepEqual(titles, ["模型上架第三方平台", "模型接入搜索", "媒体跟进报道", "又一家的报道"]);
-    await sheet.getByRole("button", { name: "关闭" }).click();
+    await sheet.getByRole("button", { name: "Fechar" }).click();
     await expect(sheet).toHaveCount(0);
     // A row with only its development: the button and the sheet speak of the development alone.
-    await page.locator("article", { has: page.getByRole("heading", { name: "只有一条进展的事" }) }).getByRole("button", { name: "1 条进展", exact: true }).click();
-    const lone = page.getByRole("dialog", { name: "这件事的进展", exact: true });
+    await page.locator("article", { has: page.getByRole("heading", { name: "只有一条进展的事" }) }).getByRole("button", { name: "1 desdobramento", exact: true }).click();
+    const lone = page.getByRole("dialog", { name: "Desdobramentos do assunto", exact: true });
     await expect(lone).toBeVisible();
     assert.deepEqual(await lone.locator("li a[href^='/items/'] span.line-clamp-2").allTextContents(), ["唯一的后续"]);
     assert.equal(await lone.getByRole("heading", { level: 3 }).count(), 0, "no heading over a list that is not there");
@@ -191,19 +191,19 @@ test("the page of a row's lead offers the row's developments and other reports, 
       await visit(page, `${origin}/items/lead-1`);
       const phone = viewport.width < 768;
       if (phone) {
-        await page.getByRole("button", { name: "2 条进展 · 另外 3 家也报道了" }).click();
-        const sheet = page.getByRole("dialog", { name: "这件事的进展和其他报道", exact: true });
+        await page.getByRole("button", { name: "2 desdobramentos · Mais 3 veículo(s) também noticiaram" }).click();
+        const sheet = page.getByRole("dialog", { name: "Desdobramentos e outras matérias sobre o assunto", exact: true });
         await expect(sheet.getByRole("link", { name: /媒体跟进报道/ })).toBeVisible();
         assert.deepEqual(await sheet.locator("li a[href^='/items/'] span.line-clamp-2").allTextContents(), ["模型上架第三方平台", "模型接入搜索", "媒体跟进报道", "又一家的报道"]);
-        await sheet.getByRole("button", { name: "关闭" }).click();
+        await sheet.getByRole("button", { name: "Fechar" }).click();
       } else {
-        await page.getByRole("button", { name: "2 条进展" }).filter({ visible: true }).click();
+        await page.getByRole("button", { name: "2 desdobramentos" }).filter({ visible: true }).click();
         await expect(page.getByRole("link", { name: "模型上架第三方平台", exact: true }).filter({ visible: true })).toBeVisible();
-        await page.getByRole("button", { name: "另外 3 家也报道了" }).filter({ visible: true }).click();
+        await page.getByRole("button", { name: "Mais 3 veículo(s) também noticiaram" }).filter({ visible: true }).click();
         await expect(page.getByRole("link", { name: "媒体跟进报道", exact: true })).toBeVisible();
       }
       // 事件后续 keeps the event's earlier developments and leaves out the row's facts listed above, by fact.
-      const followups = page.locator("section", { has: page.getByRole("heading", { name: /事件后续/ }) });
+      const followups = page.locator("section", { has: page.getByRole("heading", { name: /^Desdobramentos\s*·/ }) });
       await expect(followups.getByRole("link", { name: /上周的预告/ })).toBeVisible();
       assert.equal(await followups.getByRole("link", { name: /模型接入搜索/ }).count(), 0, "a development of the row is not repeated");
       assert.deepEqual(followupExcludes.splice(0), ["f-lead,f-listing,f-search"], "the page asks to leave out its row's facts");
@@ -223,10 +223,10 @@ test("a topic page shows an event's day as home does: one row, under the day it 
     const row = day.locator("article", { has: page.getByRole("heading", { name: "官方发布新模型" }) });
     await expect(row).toHaveCount(1);
     await expect(page.locator("section[aria-label='2026-10-05']")).toHaveCount(0);
-    await row.getByRole("button", { name: "2 条进展" }).filter({ visible: true }).click();
+    await row.getByRole("button", { name: "2 desdobramentos" }).filter({ visible: true }).click();
     await expect(row.getByRole("link", { name: "模型接入搜索", exact: true }).filter({ visible: true })).toBeVisible();
-    await expect(row.getByRole("button", { name: "另外 3 家也报道了" }).filter({ visible: true })).toBeVisible();
-    assert.equal(await day.locator("article", { has: page.getByRole("heading", { name: "另一条新闻" }) }).getByRole("button", { name: /条进展|报道/ }).count(), 0,
+    await expect(row.getByRole("button", { name: "Mais 3 veículo(s) também noticiaram" }).filter({ visible: true })).toBeVisible();
+    assert.equal(await day.locator("article", { has: page.getByRole("heading", { name: "另一条新闻" }) }).getByRole("button", { name: /desdobramento|noticiaram/ }).count(), 0,
       "a report standing alone offers neither");
   } finally {
     await page.close();

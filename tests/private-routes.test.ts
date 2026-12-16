@@ -16,7 +16,7 @@ after(async () => {
   await closeDb();
 });
 
-test("malformed cookies leave valid cookies readable, never admit preview/admin access, and retired admin endpoints return 404", async () => {
+test("malformed cookies leave valid cookies readable, never admit preview/admin access, and admin endpoints refuse anonymous callers", async () => {
   assert.deepEqual(parseCookies("unrelated=%; aihot_reader=valid-token; another=%E0%A4"), { aihot_reader: "valid-token" });
 
   for (const path of ["/api/admin/preview", "/api/admin/page-access"]) {
@@ -27,16 +27,10 @@ test("malformed cookies leave valid cookies readable, never admit preview/admin 
     }
   }
 
-  for (const [method, url] of [
-    ["GET", "/api/admin/me"],
-    ["GET", "/api/admin/sources"],
-    ["POST", "/api/admin/sources"],
-    ["GET", "/api/auth/login?return=%2Fadmin"],
-    ["GET", "/api/auth/options"],
-    ["POST", "/api/auth/password"],
-    ["POST", "/api/auth/logout"],
-  ] as const) {
-    assert.equal((await app.inject({ method, url })).statusCode, 404, `${method} ${url}`);
+  // MyHOT keeps the password admin the upstream engine retired: its data endpoints refuse anonymous callers.
+  for (const [method, url] of [["GET", "/api/admin/me"], ["GET", "/api/admin/sources"], ["POST", "/api/admin/sources"]] as const) {
+    const res = await app.inject({ method, url });
+    assert.ok([401, 403].includes(res.statusCode), `${method} ${url} answered ${res.statusCode}`);
   }
 });
 

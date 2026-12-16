@@ -93,7 +93,7 @@ test("back to top resets scrolled article rails and outline", async () => {
       try {
         const page = await browser.newPage({ viewport: c.viewport });
         await visit(page, web.origin + "/items/back-to-top-rails");
-        const nav = page.getByRole("navigation", { name: "本文目录" });
+        const nav = page.getByRole("navigation", { name: "Sumário" });
         // Wait for the outline to become interactive before scrolling the article.
         await expect(nav).toHaveAttribute("tabindex", "0");
         const rails = page.locator("main aside > div:visible");
@@ -101,7 +101,7 @@ test("back to top resets scrolled article rails and outline", async () => {
 
         await page.getByRole("heading", { level: 1, name: item.title }).hover();
         await page.mouse.wheel(0, 2000);
-        const backToTop = page.getByRole("button", { name: "回到顶部" });
+        const backToTop = page.getByRole("button", { name: "Voltar ao topo" });
         await expect(backToTop, `${c.name}: back to top appears after scrolling`).toHaveCSS("opacity", "1");
 
         await rails.evaluateAll((els) => { for (const el of els) el.scrollTop = 90; });

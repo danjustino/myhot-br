@@ -189,7 +189,7 @@ test('search sorting keeps each report exactly once when relevance splits a day'
       await visit(page,origin+base+'?q=OpenAI');
       const titles=page.locator('main article h3');
       await expect(titles).toHaveText(['Latest','First','Second']);
-      await page.getByRole('link',{name:/^(按相关度|Most relevant)/}).click();
+      await page.getByRole('link',{name:/^(Por relevância|Most relevant)/}).click();
       await expect(titles).toHaveText(['First','Latest','Second']);
       await page.getByRole('link',{name:/^(按时间|Newest)/}).click();
       await expect(titles).toHaveText(['Latest','First','Second']);

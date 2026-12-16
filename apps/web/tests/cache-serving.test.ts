@@ -100,7 +100,7 @@ test("unrelated publications leave a filtered list reusable but advance the upda
   cache.invalidate("lists");
   const next = await recheck();
   assert.deepEqual(next.map(r => r.statusCode), [304, 304, 200, 200]);
-  assert.match(next[2]!.body, /10:05/);
+  assert.match(next[2]!.body, /23:05/, "02:05 UTC shown in Brasília time");
   item.title = "Corrected report";
   cache.invalidate("lists");
   for (const response of await recheck()) {

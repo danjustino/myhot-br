@@ -116,10 +116,12 @@ test("missing routes cannot be hidden by a root-only request; errors and redirec
   }
 });
 
-test("retired admin routes and actions stay uncached and never become public cache entries", async () => {
+// MyHOT keeps the password admin the upstream engine retired: its pages answer (a sign-in redirect, the sign-in
+// page, a 404 for a missing page, or a 202 single-fetch redirect for .data), but always privately.
+test("admin routes and actions stay uncached and never become public cache entries", async () => {
   for (const pathname of ["/admin", "/admin/sources", "/admin/login", "/admin/sources.data"]) {
-    const none = await fetch(`${origin}${pathname}`);
-    assert.equal(none.status, 404, pathname);
+    const none = await fetch(`${origin}${pathname}`, { redirect: "manual" });
+    assert.ok([200, 202, 302, 404].includes(none.status), `${pathname} answered ${none.status}`);
     assert.equal(none.headers.get("Cache-Control"), "private, no-store", pathname);
     assert.equal(none.headers.get("X-Accel-Expires"), "0", pathname);
     await none.text();
@@ -265,13 +267,13 @@ test("a page without a loader still answers navigation with an empty result", as
   assert.equal(result["routes/terms"]!.data, null);
 });
 
-test("browser caching preserves noindex and keeps retired admin sign-in private 404", async () => {
+test("browser caching preserves noindex and keeps the admin sign-in private", async () => {
   const feedback = await fetch(origin + "/feedback");
   assert.equal(feedback.status, 200);
   assert.match(await feedback.text(), /name="robots" content="noindex/);
   assert.equal(feedback.headers.get("Cache-Control"), "public, max-age=300, s-maxage=300, must-revalidate");
   const login = await fetch(origin + "/admin/login");
-  assert.equal(login.status, 404, "retired engine admin sign-in returns 404");
+  assert.equal(login.status, 200, "MyHOT keeps the admin sign-in page");
   assert.equal(login.headers.get("Cache-Control"), "private, no-store");
   await login.text();
 });

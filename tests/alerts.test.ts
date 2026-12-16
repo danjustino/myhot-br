@@ -507,7 +507,7 @@ test("DashScope rechecks a model denial before alerting, and reuses a successful
     assert.equal(refused, 3);
     const alert = await finding();
     assert.equal(alert?.owner, true);
-    assert.match(alert!.heals!, /重试/);
+    assert.match(alert!.heals!, /tentativa/);
     const now = Date.now();
     assert.ok((await checkAlerts(now)).sent.includes(key));
     // An account refusal comes in later, but another denial finishes before the next scan.
@@ -517,7 +517,7 @@ test("DashScope rechecks a model denial before alerting, and reuses a successful
     }));
     await sql`UPDATE receipt_attempts SET started_at=now() + interval '1 second'
       WHERE receipt_id IN (SELECT id FROM receipts WHERE purpose=${request.purpose} AND attempts=3)`;
-    assert.match((await finding())!.action!, /余额/);
+    assert.match((await finding())!.action!, /saldo/);
     assert.ok((await checkAlerts(now + 60_000)).sent.includes(key), "debt must not wait for the daily reminder");
     assert.ok(!(await checkAlerts(now + 120_000)).sent.includes(key));
   } finally {
@@ -543,7 +543,7 @@ test("a retry interrupted by the caller deadline resurfaces unless the same mode
     assert.equal(await finding(Date.now()), undefined);
     const later = Date.now() + 120_000;
     assert.ok((await checkAlerts(later)).sent.includes(key));
-    assert.match((await finding(later))!.heals!, /中断/);
+    assert.match((await finding(later))!.heals!, /interrompida/);
     const [saved] = await sql`SELECT error FROM receipt_attempts WHERE receipt_id IN (SELECT id FROM receipts WHERE purpose=${request.purpose})`;
     assert.match(saved!.error, / HTTP 403:/, "the announced denial survives rollback to the previous worker");
     await paidRequest({ ...request, deadline: undefined }, async () => ({ response: { ok: true } }));

@@ -411,7 +411,7 @@ test("concurrent sibling claims reserve a target once, including the pending del
 });
 
 test("the Feishu report group receives each new current edition once and never selected articles", async () => {
-  const now = new Date("2026-11-19T11:00:00+08:00");
+  const now = new Date("2026-11-19T11:00:00-03:00"); // after the 07:00 daily in site time (Brasília)
   const enabledAt = new Date(now.getTime() - 60_000);
   const old = new Date(now.getTime() - 120_000);
   const reportWebhook = "https://delivery.invalid/reports";
@@ -464,7 +464,7 @@ test("the Feishu report group receives each new current edition once and never s
     await pushDueReports(now);
     assert.equal(calls.length, 3);
     const dailyCard = calls[2]!;
-    assert.match(dailyCard.title, /日报/);
+    assert.match(dailyCard.title, /Resumo diário/);
     assert.deepEqual(dailyCard.links, [story.sourceUrl, pick.sourceUrl, flash.sourceUrl, `${config.siteUrl}/daily/${editions.daily}`]);
     for (const item of [story, flash, pick]) assert.match(dailyCard.text.join("\n"), new RegExp(item.summary));
     assert.doesNotMatch(dailyCard.text.join("\n"), /removed/);

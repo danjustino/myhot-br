@@ -183,7 +183,7 @@ export default function TopicRoute() {
             <span>
               {t(
                 <><time dateTime={topic.latest.at} className="num">{monthDayTime(topic.latest.at)}</time> Novidade</>,
-                <>Updated <time dateTime={topic.latest.at} className="num">{monthDayTime(topic.latest.at, "en")}</time> GMT+8</>,
+                <>Updated <time dateTime={topic.latest.at} className="num">{monthDayTime(topic.latest.at, "en")}</time> GMT-3</>,
               )}
             </span>
           )}

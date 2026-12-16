@@ -34,7 +34,7 @@ import {
 } from "./relate.ts";
 
 export const NO_SELECTED_COVERAGE: SelectionValue = { addsValue: true, reason: "Nenhuma matéria relacionada já publicada na seleção" };
-export const HISTORICAL_ARCHIVE_REASON = "Material antigo arquivado pela data do original";
+export const HISTORICAL_ARCHIVE_REASON = "Material antigo arquivado pela data original";
 /** The reason a representative candidate of an already-selected story carries (group.ts compares it). */
 export const REPRESENTATIVE_CANDIDATE_REASON = "Candidata a matéria representativa da mesma notícia";
 

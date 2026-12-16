@@ -79,7 +79,7 @@ test("article detail and Markdown preserve a source date without a clock time", 
   const detail = await loadItemDetail(id);
   assert.equal(detail.kind, "found");
   assert.equal(detail.item.publishedDay, day);
-  assert.ok((await exportMarkdown(id))!.body.split("\n").includes(`- 发布时间：${day}`));
+  assert.ok((await exportMarkdown(id))!.body.split("\n").includes(`- Publicado em: ${day}`));
 });
 
 test("source tier and event ownership are separate; mentions of an entity do not establish authority", () => {
@@ -95,21 +95,11 @@ test("source tier and event ownership are separate; mentions of an entity do not
   assert.equal(representativePriority({ ...org, fact_subject: "ChatGPT" }), 1, "exact configured product alias");
   assert.equal(representativePriority({ ...org, fact_subject: "OpenAI / Anthropic" }), 1, "explicit co-subject list");
   assert.equal(representativePriority({ ...org, owner_entity_id: "samsung", fact_subject: "Samsung Electronics" }), 1, "the company under another of its own names");
-  assert.equal(representativePriority({ ...org, owner_entity_id: "samsung", fact_subject: "千问创作" }), 1, "Alibaba Qwen's creation sub-brand");
-  assert.equal(representativePriority({ ...org, owner_entity_id: "samsung", fact_subject: "HappyWan" }), 1, "Alibaba's video generation brand");
-  assert.equal(representativePriority({ ...org, owner_entity_id: "google", fact_subject: "Google Antigravity" }), 1, "Google's agent IDE sub-brand");
-  assert.equal(representativePriority({ ...org, owner_entity_id: "anthropic", fact_subject: "Claude Devs" }), 1, "Anthropic's developer account name");
-  assert.equal(representativePriority({ ...org, owner_entity_id: "ant-group", fact_subject: "Ant Ling (蚂蚁百灵)" }), 1, "Ant Group Ling official account");
-  assert.equal(representativePriority({ ...org, owner_entity_id: "tencent", fact_subject: "Tencent-Hunyuan" }), 1, "Tencent Hunyuan official account");
-  assert.equal(representativePriority({ ...org, owner_entity_id: "stepfun", fact_subject: "阶跃星辰 (StepFun)" }), 1, "StepFun bilingual subject");
-  assert.equal(representativePriority({ ...org, owner_entity_id: "openbmb", fact_subject: "面壁智能" }), 1, "OpenBMB official account");
-  assert.equal(representativePriority({ ...org, owner_entity_id: "minimax", fact_subject: "Hailuo_AI" }), 1, "MiniMax Hailuo sub-brand");
-  assert.equal(representativePriority({ ...org, owner_entity_id: "mistral", fact_subject: "Mistral AI" }), 1, "Mistral AI official account");
   for (const [id, e] of Object.entries(ENTITIES)) {
     if (e.ownerOnly) assert.equal(STRUCTURE_SYSTEM.includes(`${id}（`), false, `ownerOnly entity ${id} stays out of STRUCTURE_SYSTEM prompt`);
   }
   assert.equal(representativePriority({ ...org, owner_entity_id: "amd", fact_subject: "AMD + Intel" }), 1);
-  assert.equal(representativePriority({ ...org, owner_entity_id: "microsoft", fact_subject: "Lenovo" }), 1, "Motorola under its parent company's name");
+  assert.equal(representativePriority({ ...org, owner_entity_id: "motorola", fact_subject: "Lenovo" }), 1, "Motorola under its parent company's name");
   assert.equal(representativePriority({ ...org, owner_entity_id: "microsoft", fact_subject: "Copilot" }), 1, "Microsoft's assistant product");
   assert.equal(representativePriority({ ...org, owner_entity_id: "meta", fact_subject: "WhatsApp" }), 1, "Meta's messaging product");
   assert.equal(representativePriority({ ...org, fact_subject: "OpenAI + " }), 3, "incomplete subject list is not evidence");

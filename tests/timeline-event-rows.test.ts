@@ -20,8 +20,8 @@ after(closeDb);
 
 test("the home timeline shows one row per event a day, with the day's other developments under it", async () => {
   const T = `event-rows-${tag()}`;
-  // 2026-01-01 10:00 Beijing: the whole first day and the start of the next fit before `now`.
-  const at = new Date("2026-01-01T02:00:00Z");
+  // 2026-01-01 10:00 in site time (Brasília, UTC-3): the whole first day and the start of the next fit before `now`.
+  const at = new Date("2026-01-01T13:00:00Z");
   const hours = (n: number) => new Date(+at + n * 3_600_000);
   const now = hours(40);
   const source = async (name: string, tier = "T2") => {

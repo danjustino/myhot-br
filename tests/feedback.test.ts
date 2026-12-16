@@ -374,7 +374,7 @@ test("a module's feedbackGuard protects valid reports from model auto-drop, sett
       SELECT status FROM receipts WHERE purpose = 'judge_feedback' AND subject = ${`feedback:${ambiguous}`}`;
     assert.deepEqual(ambiguousReceipts.map((r) => r.status), ["completed"], "null verdict falls through to the model");
     assert.equal((await rowOf(ambiguous)).status, "spam");
-    assert.match((await rowOf(ambiguous)).note!, /模型判断没有内容/);
+    assert.match((await rowOf(ambiguous)).note!, /O modelo julgou sem conteúdo/);
 
     // Other pages are unaffected by /deals's guard.
     const elsewhere = await queue(`https://example.test/signup?ref=other-${T}`, "/other");

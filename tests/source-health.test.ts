@@ -456,7 +456,7 @@ test("isolated sources with active module uses are monitored by sourceHealth and
   await material(usedUndated, "iso-undated-item", null);
 
   const group = await quietGroup("isolated");
-  assert.equal(group.name, "模块专用");
+  assert.equal(group.name, "Exclusiva de módulo");
   assert.ok(group.failing.some((s) => s.id === usedFailing), "failing isolated source with active uses is surfaced");
   assert.ok(!group.failing.some((s) => s.id === unusedFailing), "isolated source without uses stays excluded");
   assert.ok(group.unknown.some((s) => s.id === usedQuiet), "quiet isolated source with active uses is tracked for patrol");
@@ -466,7 +466,7 @@ test("isolated sources with active module uses are monitored by sourceHealth and
   const [f, ...more] = await followUps(usedFailing);
   assert.equal(more.length, 0);
   assert.equal(f?.key, `sources.failing.${usedFailing}`);
-  assert.equal(f?.title, `模块专用信源「${usedFailing}」连续抓取失败`);
+  assert.equal(f?.title, `Exclusiva de módulo · fonte "${usedFailing}": Falhas seguidas de coleta`);
   assert.deepEqual(await followUps(usedUndated), [], "undated isolated source emits no follow-up");
   assert.deepEqual(await followUps(unusedFailing), [], "unused isolated source emits no follow-up");
 });

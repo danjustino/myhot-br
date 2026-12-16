@@ -26,9 +26,9 @@ after(async () => {
   await closeDb();
 });
 
-test("parseCron and matchesCron evaluate Beijing-time 5-field expressions accurately", () => {
+test("parseCron and matchesCron evaluate site-time (Brasília, UTC-3) 5-field expressions accurately", () => {
   const everyFive = parseCron("*/5 * * * *");
-  // 2026-06-15 09:05:00 Beijing = 2026-06-15T01:05:00Z
+  // Minute fields do not depend on the zone: 2026-06-15T01:05:00Z is minute 5 everywhere.
   assert.equal(matchesCron(everyFive, Date.parse("2026-06-15T01:05:00Z")), true);
   assert.equal(matchesCron(everyFive, Date.parse("2026-06-15T01:06:00Z")), false);
 
@@ -37,14 +37,14 @@ test("parseCron and matchesCron evaluate Beijing-time 5-field expressions accura
   assert.equal(matchesCron(offsetStep, Date.parse("2026-06-15T01:07:00Z")), true);
   assert.equal(matchesCron(offsetStep, Date.parse("2026-06-15T01:05:00Z")), false);
 
-  // Monday 09:00 Beijing (2026-06-15 is Monday)
+  // Monday 09:00 Brasília (2026-06-15 is Monday) = 12:00Z
   const monday9 = parseCron("0 9 * * 1");
-  assert.equal(matchesCron(monday9, Date.parse("2026-06-15T01:00:00Z")), true);
-  assert.equal(matchesCron(monday9, Date.parse("2026-06-16T01:00:00Z")), false);
+  assert.equal(matchesCron(monday9, Date.parse("2026-06-15T12:00:00Z")), true);
+  assert.equal(matchesCron(monday9, Date.parse("2026-06-16T12:00:00Z")), false);
 
   // Sunday accepts both 0 and 7 (2026-06-14 is Sunday)
   const sunday = parseCron("30 3 * * 7");
-  assert.equal(matchesCron(sunday, Date.parse("2026-06-13T19:30:00Z")), true);
+  assert.equal(matchesCron(sunday, Date.parse("2026-06-14T06:30:00Z")), true);
 
   // latestCronSlotBetween finds the latest slot strictly after `after` up to `upTo`
   const halfHour = parseCron("0,30 * * * *");
