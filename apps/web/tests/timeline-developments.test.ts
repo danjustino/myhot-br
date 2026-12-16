@@ -125,7 +125,7 @@ test("desktop: the developments stay folded behind one toggle beside the other r
     await toggle.click();
     const listed = row.getByRole("link", { name: /^模型/ }).filter({ visible: true });
     await expect(listed).toHaveText(["模型上架第三方平台", "模型接入搜索"]);
-    await expect(row.getByText("18:26", { exact: true })).toBeVisible();
+    await expect(row.getByText("07:26", { exact: true })).toBeVisible(); // 10:26 UTC in Brasília time
     await expect(listed.first()).toHaveAttribute("href", "/items/dev-listing");
 
     await sources.click();

@@ -80,6 +80,8 @@ jobs:
         env:
           NODE_ENV: production
           API_PORT: "3000"
+          # MyHOT keeps the password admin, and production refuses to start without its password.
+          ADMIN_PASSWORD: ci-admin-password-0123456789
           COLLECT_ENABLED: "false"
           MODEL_CALLS_ENABLED: "false"
         run: |
