@@ -294,37 +294,37 @@ test("a daily carries high-consensus non-official mega-stories and aligns model 
   await addEditorial(mediaSrc2, mixedStory, mixedMediaFact, { score: 72, category: "industry" });
   await addHotSignals(mixedStory, 8);
 
-  // 4. Model-release event led by an official ai-products post whose same fact has a media ai-models+模型发布 sibling:
-  // aligned into ai-models section and counted in modelsReleased.
+  // 4. Device launch led by an official device post without the launch tag (the pack's leadCategory) whose same fact has a
+  // media launch-tagged sibling: aligned (the launch tag is added) and counted in modelsReleased.
   const modelStory = await createStory("model-launch-via-product-post");
   const modelFact = await createFact(modelStory, "Samsung");
   const modelOfficialItem = await addEditorial(officialSrc, modelStory, modelFact, {
-    score: 80, selected: true, category: "ai-products", tags: ["产品更新"],
+    score: 80, selected: true, category: "dispositivos", tags: ["Smartphones"],
   });
   await addEditorial(mediaSrc, modelStory, modelFact, {
     score: 70, selected: false, category: "dispositivos", tags: ["Lançamento de aparelho"],
   });
 
-  // 4b. Media-led ai-products fact (2 sources) paired with an official sibling ai-models+模型发布 fact (1 source):
-  // aligned into ai-models section and counted in modelsReleased as an official launch.
+  // 4b. Media-led device fact without the launch tag (2 sources) paired with an official launch-tagged sibling fact (1 source):
+  // aligned and counted in modelsReleased as an official launch.
   const siblingStory = await createStory("model-launch-media-lead-official-sibling");
   const siblingMediaFact = await createFact(siblingStory, "Product Launch");
   const siblingMediaItem = await addEditorial(mediaSrc, siblingStory, siblingMediaFact, {
-    score: 80, selected: true, category: "ai-products", tags: ["产品更新"],
+    score: 80, selected: true, category: "dispositivos", tags: ["Smartphones"],
   });
   await addEditorial(mediaSrc2, siblingStory, siblingMediaFact, {
-    score: 78, selected: true, category: "ai-products", tags: ["产品更新"],
+    score: 78, selected: true, category: "dispositivos", tags: ["Smartphones"],
   });
   const siblingOffFact = await createFact(siblingStory, "Samsung");
   await addEditorial(officialSrc, siblingStory, siblingOffFact, {
     score: 79, selected: true, category: "dispositivos", tags: ["Lançamento de aparelho"],
   });
 
-  // 5. Paper event whose same fact has an ai-models+模型发布 sibling: paper must NOT be coerced into ai-models.
+  // 5. Science event whose same fact has a launch-tagged sibling: it must NOT be coerced into a device launch.
   const paperStory = await createStory("paper-stays-paper");
   const paperFact = await createFact(paperStory, "Samsung");
   const paperItem = await addEditorial(officialSrc, paperStory, paperFact, {
-    score: 80, selected: true, category: "paper", tags: ["论文/研究"],
+    score: 80, selected: true, category: "ciencia", tags: ["Pesquisa"],
   });
   await addEditorial(mediaSrc, paperStory, paperFact, {
     score: 70, selected: false, category: "dispositivos", tags: ["Lançamento de aparelho"],
@@ -342,7 +342,8 @@ test("a daily carries high-consensus non-official mega-stories and aligns model 
   assert.ok(byId.get(modelOfficialItem)?.tags.includes("Lançamento de aparelho"));
   assert.equal(byId.get(siblingMediaItem)?.category, "dispositivos", "media-led product fact with official model-release sibling aligns to ai-models");
   assert.ok((byId.get(siblingMediaItem)?.authority ?? 3) < 3, "official sibling release grants official release authority");
-  assert.equal(byId.get(paperItem)?.category, "paper", "paper stays paper even with a model-release sibling");
+  assert.equal(byId.get(paperItem)?.category, "ciencia", "a science report stays science even with a launch sibling");
+  assert.equal(byId.get(siblingMediaItem)?.entry.release, true);
 
   await composeDaily(day, "test-compose");
   const loaded = await loadReport("daily", day);
@@ -352,14 +353,14 @@ test("a daily carries high-consensus non-official mega-stories and aligns model 
 
   // Reclassifying an unrelated entry must preserve aligned releases' modelsReleased count.
   await sql.begin(async (tx) => {
-    await tx`UPDATE publications SET category = 'industry' WHERE article_id = ${paperItem}`;
+    await tx`UPDATE publications SET category = 'mercado' WHERE article_id = ${paperItem}`;
     await correctReportClassification(tx, paperItem, "reclassify unrelated paper");
   });
   assert.equal((await loadReport("daily", day))?.metrics.modelsReleased, 2, "unrelated correction preserves aligned modelsReleased");
 
   // Explicitly reclassifying an aligned release itself drops its alignment and decrements modelsReleased.
   await sql.begin(async (tx) => {
-    await tx`UPDATE publications SET category = 'industry' WHERE article_id = ${modelOfficialItem}`;
+    await tx`UPDATE publications SET category = 'mercado' WHERE article_id = ${modelOfficialItem}`;
     await correctReportClassification(tx, modelOfficialItem, "not a model release");
   });
   assert.equal((await loadReport("daily", day))?.metrics.modelsReleased, 1, "explicit correction on aligned entry updates modelsReleased");

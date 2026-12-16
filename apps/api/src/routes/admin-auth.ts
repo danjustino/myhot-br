@@ -16,6 +16,7 @@ import {
 } from "@aihot/backend/admin/auth";
 import { adminPagePrincipal, previewPrincipal } from "@aihot/backend/admin/preview";
 import type { Previewer } from "@aihot/backend/modules";
+import { isBlockedAddress } from "@aihot/backend/lib/url";
 import { clientIp, sendProblem } from "../http/respond.ts";
 
 /**
@@ -29,6 +30,8 @@ const secure = (req: FastifyRequest) => req.protocol === "https";
 /**
  * Password attempts: at most 10 per client address and 50 in all per 15 minutes. The overall cap holds
  * even when a client forges its address; with a 12+ character password that is far too slow to guess.
+ * An address already over its own limit does not use up the overall cap (one client cannot lock the owner out),
+ * and the cap survives the map's size reset.
  */
 const attempts = new Map<string, number[]>();
 function over(key: string, limit: number, now: number): boolean {
@@ -37,11 +40,20 @@ function over(key: string, limit: number, now: number): boolean {
   attempts.set(key, recent);
   return recent.length > limit;
 }
-function tooManyAttempts(ip: string): boolean {
+export function tooManyAttempts(ip: string): boolean {
   const now = Date.now();
-  if (attempts.size > 5000) attempts.clear();
-  const perClient = over(`ip:${ip}`, 10, now);
-  return over("all", 50, now) || perClient;
+  if (attempts.size > 5000) {
+    const all = attempts.get("all");
+    attempts.clear();
+    if (all) attempts.set("all", all);
+  }
+  return over(`ip:${ip}`, 10, now) || over("all", 50, now);
+}
+
+/** The address an attempt counts against: a forwarded one only from a proxy on this machine or a private network (Caddy). */
+export function loginClient(req: FastifyRequest): string {
+  const peer = req.socket.remoteAddress;
+  return peer && !isBlockedAddress(peer) ? peer : clientIp(req);
 }
 
 const loginPage = (returnTo: string, error?: string) => `/admin/login?${new URLSearchParams({ return: safeReturn(returnTo), ...(error ? { error } : {}) })}`;
@@ -140,7 +152,7 @@ export function registerAdminAuth(app: FastifyInstance) {
       const b = (req.body ?? {}) as Record<string, string>;
       const returnTo = String(b.return ?? SIGN_IN_HOME);
       reply.header("Cache-Control", "no-store");
-      if (tooManyAttempts(clientIp(req))) return reply.redirect(loginPage(returnTo, "too-many"), 303);
+      if (tooManyAttempts(loginClient(req))) return reply.redirect(loginPage(returnTo, "too-many"), 303);
       try {
         const { token, returnTo: target } = await passwordLogin(String(b.password ?? ""), returnTo, req.headers["user-agent"]);
         reply.header("Set-Cookie", cookie(SESSION_COOKIE, token, SESSION_DAYS * 86400, secure(req)));

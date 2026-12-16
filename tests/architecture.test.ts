@@ -294,6 +294,13 @@ test("article identifiers use the same format at every entry point", () => {
   assert.deepEqual(copies.map(({ file }) => file), [], "请引用 @aihot/contracts/taxonomy 的 ARTICLE_ID_PATTERN 校验文章编号");
 });
 
+// MyHOT keeps the password admin the upstream engine retired, so a synced migration must not drop its tables.
+test("no migration drops the password admin tables", () => {
+  const dir = path.join(ROOT, "database/migrations");
+  const drops = readdirSync(dir).filter((f) => /DROP\s+TABLE[^;]*\badmin_(?:users|sessions)\b/i.test(readFileSync(path.join(dir, f), "utf8")));
+  assert.deepEqual(drops, [], "o MyHOT mantém o painel /admin: barre a migração do original que apaga estas tabelas");
+});
+
 // Retention and storage classification for every engine table. Site modules declare their own tables on
 // `ServerModule.tables`, keeping the open-source export free of production-only module and table names.
 const ENGINE_TABLE_RETENTION: Readonly<Record<string, TableRetentionClass>> = {

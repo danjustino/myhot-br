@@ -357,6 +357,9 @@ export async function composeDueReports(now = new Date(), limit = 8, schedule?: 
       } catch (error) {
         // An issue interrupted by the stop is not a failure: it is written after the restart.
         if (shutdownSignal.signal.aborted) break kinds;
+        // MyHOT runs on a PC that is sometimes off: a day nothing was judged for two days later stays empty for good,
+        // so it stops counting as a failure (it is still tried, and written if something is judged for it later).
+        if (k.kind === "daily" && key < addDays(k.due, -2) && /nothing judged/.test(String(error))) continue;
         failed.push(`${k.kind}:${key}`);
         console.error(JSON.stringify({ level: "error", msg: "report failed", report: `${k.kind}:${key}`, error: logError(error) }));
       }

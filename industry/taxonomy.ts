@@ -27,8 +27,10 @@ export const CATEGORIES = [
 /**
  * O tipo de lançamento que mais interessa ao nicho: conta o número no cabeçalho do resumo diário ("N novos aparelhos")
  * e na revisão de relatórios já publicados quando a categoria muda. Categoria e tag precisam bater; unit vem depois do número.
+ * leadCategory: a categoria do post que costuma anunciar o lançamento sem a tag; quando outra matéria do mesmo fato (ou o
+ * post oficial de um fato irmão) é um lançamento, o evento entra na conta. Sem leadCategory, não há esse alinhamento.
  */
-export const RELEASE: { category: string; tag: string; unit: string } | null = { category: "dispositivos", tag: "Lançamento de aparelho", unit: "novos aparelhos" };
+export const RELEASE: { category: string; tag: string; unit: string; leadCategory?: string } | null = { category: "dispositivos", tag: "Lançamento de aparelho", unit: "novos aparelhos", leadCategory: "dispositivos" };
 
 /** Termos gerais do nicho que a abertura do semanal/mensal pode usar sem precisar de fonte (minúsculas). O nome do site já entra. */
 export const PLAIN_TERMS: readonly string[] = ["ia", "ai", "api", "app", "apps", "pc", "pcs", "gpu", "cpu", "ceo", "5g", "tv", "ios", "android", "games"];

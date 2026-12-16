@@ -95,7 +95,9 @@ test("empty older gaps cannot starve a later daily, weekly or monthly, and failu
   await sql`INSERT INTO reports (kind, key, window_start, window_end, content, generated_at)
     VALUES ('daily', '2024-01-23', now(), now(), ${sql.json({ sections: [{ label: "行业动态", items: [{ itemId: early, title: early }] }] })}, now())`;
   await item("2024-02-02");
-  await assert.rejects(composeDueReports(editionAt("daily", "2024-02-02", 3600)), /reports:/);
+  const error = await composeDueReports(editionAt("daily", "2024-02-02", 3600)).then(() => null, (e: unknown) => String(e));
+  assert.match(error ?? "", /reports: daily:2024-01-31, daily:2024-02-01 failed/, "the last two empty days still fail");
+  assert.doesNotMatch(error ?? "", /2024-01-30/, "MyHOT: an empty day older than two days no longer counts as a failure");
   for (const [kind, key] of [["daily", "2024-02-02"], ["weekly", "2024-W04"], ["monthly", "2024-01"]]) {
     assert.ok(await report(kind!, key!), `${kind} ${key} was recovered past the empty gaps`);
   }
