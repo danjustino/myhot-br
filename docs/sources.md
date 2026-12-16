@@ -10,7 +10,7 @@ As fontes são gerenciadas na página "Fontes" do painel: criar, testar uma cole
 | `web_list` | Páginas de listagem sem RSS (página de notícias, lista do blog, changelog) | Escrever seletores; se precisar, configurar a renderização do Jina Reader (cobrada por uso) |
 | `json_list` | APIs que devolvem JSON (GitHub Releases etc.) | Escrever os caminhos dos campos |
 | `x_search` | Contas do X (Twitter) | Chave da SocialData, cobrada por requisição |
-| `mp_account` | Contas oficiais do WeChat | Chave da Dajiala, cobrada por requisição |
+| `mp_account` | Contas oficiais do WeChat | Ferramenta de coleta externa e `INGEST_TOKEN`; veja abaixo |
 | `external` | Conteúdo enviado pelos seus próprios scripts | `INGEST_TOKEN`; veja abaixo |
 
 O endereço ou a configuração de `json_list` pode levar credenciais, então só segue redirecionamentos para a mesma origem (mesmo protocolo, host e porta). Se a API mudar de origem, atualize o endereço da fonte; não dependa de redirecionamento entre origens para levar a autenticação.
@@ -208,9 +208,7 @@ Na coleta automática de produção, contas comuns são juntadas numa só busca 
 { "ghid": "gh_xxxxxxxx", "nickname": "Nome da conta oficial" }
 ```
 
-Cada conta oficial do WeChat é verificada no seu intervalo de coleta (a consulta da lista é cobrada por uso), e o corpo dos artigos novos vem junto.
-
-Precisa de `DAJIALA_KEY` no `.env` do backend, e `ghid` é o ID original da conta. Use os campos `ghid` / `nickname` como acima, não `biz` / `name`. Hoje `mp_account` não tem "Pré-visualizar coleta"; `external` também não tem teste ativo de coleta e se conecta pela interface de envio abaixo.
+`ghid` é o ID original da conta e `nickname` o nome dela. Criada a fonte, uma ferramenta de coleta externa envia os artigos novos pela [interface de envio externo](#interface-de-envio-externo), com o ID da fonte criada em `sourceId`. A frequência de atualização fica a cargo da ferramenta externa.
 
 ## Nível, forma de participação e texto completo
 

@@ -1,6 +1,6 @@
 # Agrupamento em fatos e avaliação das relações
 
-O site primeiro usa título e resumo para buscar fatos candidatos das últimas duas semanas (com serviço de embeddings, compara vetores; sem ele, compara a sobreposição de texto) e depois pede ao modelo para julgar a relação entre as matérias e, ao mesmo tempo, se a matéria traz informação nova em relação ao que já está na seleção (matérias com nota suficiente dependem disso para entrar na seleção; veja [Seleção e calibração](selection.md)). As definições das relações e os prompts que o site usa ficam em `industry/prompts/group-*.md`, e o código começa em `packages/backend/src/events/relate.ts` e `group.ts`.
+O site busca candidatos pelo título, pelo resumo e pelos fatos estruturados. Nomes, versões, datas e outras evidências entram no julgamento e, com serviço de embeddings, a similaridade dos vetores também. O agrupamento decide primeiro se as matérias descrevem o mesmo acontecimento e depois se fatos diferentes são desdobramentos do mesmo evento; só quando as regras não bastam o modelo é chamado. Posts de discussão podem somar popularidade ao evento correspondente. A checagem de repetidos da seleção julga à parte se a matéria traz informação nova; veja [Seleção e calibração](selection.md). Os prompts ficam em `industry/prompts/group-*.md`, e a entrada do agrupamento é `packages/backend/src/events/group.ts`.
 
 São quatro relações:
 
@@ -11,7 +11,7 @@ São quatro relações:
 
 ## Avaliar o julgamento de pares com amostras próprias
 
-`scripts/eval-relations.ts` só avalia o julgamento do modelo sobre a relação entre duas matérias. Ele reaproveita direto o `PAIR_SYSTEM`, o `pairUser()`, o `PairSchema` e a versão do prompt que o site usa ao agrupar; então, se o prompt muda, a avaliação muda junto. Ele não refaz a busca de candidatos nem grava o resultado no agrupamento.
+`scripts/eval-relations.ts` avalia o julgamento do modelo sobre a relação entre duas matérias, reaproveitando o prompt de pares e o formato de resposta usados pela checagem de repetidos da seleção ao comparar matérias independentes. O resultado da avaliação é guardado à parte.
 
 Coloque suas amostras marcadas em `.data/` (essa pasta não vai para o Git). `industry/relation-gold.example.jsonl` traz quatro exemplos fictícios. Uma linha por amostra:
 
@@ -37,7 +37,7 @@ node --env-file=.env scripts/eval-relations.ts \
   --split development
 ```
 
-Por padrão usa o modelo atual da etapa "Revisão do agrupamento": primeiro o trocado na página "Modelos e avaliação" do painel, depois a variável `GROUP_REVIEW_MODEL`, depois `DEFAULTS.groupReview` em `site/models.ts`, e por fim o modelo padrão. Também dá para comparar explicitamente vários modelos configurados:
+Por padrão a avaliação usa o modelo atual de "Agrupamento de eventos": primeiro o trocado na página "Modelos e avaliação" do painel, depois a variável `GROUP_MODEL`, depois `DEFAULTS.group` em `site/models.ts`, e por fim o modelo padrão do site. Também dá para comparar lado a lado vários modelos configurados com `--models`:
 
 ```bash
 node --env-file=.env scripts/eval-relations.ts \
@@ -54,7 +54,7 @@ Parâmetros:
 | Parâmetro | Padrão | O que é |
 |---|---:|---|
 | `--gold` | `.data/relation-gold.jsonl` | Arquivo de amostras marcadas (JSONL) |
-| `--models` | O modelo atual da "Revisão do agrupamento" | Nomes de modelo separados por vírgula |
+| `--models` | O modelo atual do "Agrupamento de eventos" | Nomes de modelo separados por vírgula |
 | `--split` | `all` | `development`, `holdout` ou um grupo seu |
 | `--n` | `200` | Máximo de amostras avaliadas |
 | `--seed` | `7` | Semente aleatória da amostragem; com a mesma semente, as amostras sorteadas são as mesmas |

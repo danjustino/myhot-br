@@ -42,7 +42,7 @@ Os campos principais de cada fonte:
 
 | Campo | Significado |
 |---|---|
-| `kind` | `rss`, `web_list` (página de listagem, com seletores), `json_list` (API JSON), `x_search` (conta do X, precisa de SocialData), `mp_account` (conta oficial do WeChat, precisa de Dajiala), `external` (envio externo) |
+| `kind` | `rss`, `web_list` (página de listagem, com seletores), `json_list` (API JSON), `x_search` (conta do X, precisa de SocialData), `mp_account` (conta oficial do WeChat, enviada por uma ferramenta de coleta externa), `external` (outros envios externos) |
 | `config` | A configuração de cada tipo; veja [Fontes](sources.md) |
 | `tier` | Nível da fonte: `T1` oficial de primeira mão, `T1_5` contas oficiais e semioficiais, `T2` imprensa e pessoas, `EXCLUDE_MP` não participa da seleção. Cada nível tem um limite diferente para entrar. `T1` já é "primeira mão", não precisa marcar à parte |
 | `owner_entity_id` | Opcional: a qual empresa a fonte pertence (o id em `ENTITIES`). Várias fontes da mesma empresa contam como um só participante na popularidade; uma conta oficial `T1_5` que deve servir de matéria representativa também precisa disso (veja [Fontes](sources.md)) |
@@ -63,7 +63,7 @@ Os campos principais de cada fonte:
 | `mend-wording.md` | Ajuste de palavras: quando título, resumo ou motivo para ler usam palavras listadas em `industry/wording.ts`, o modelo troca só essas palavras |
 | `summarize-*.md` | Como escrever título e resumo dos demais conteúdos |
 | `structure.md` | Categoria, tags, empresa principal, se é uma notícia específica ou um texto de síntese sobre vários assuntos, e os fatos da notícia (quem, fez o quê, com o quê, com a fonte no original e as condições). As categorias e tags da página, os tópicos, o agrupamento e o resumo diário dependem dele |
-| `group-*.md` | Agrupamento: se duas matérias tratam do mesmo acontecimento, de um desdobramento do mesmo fato ou de dois assuntos; e se a matéria traz informação nova em relação ao que já está na seleção (sem novidade, não entra) |
+| `group-*.md` | Agrupamento de eventos, ligação dos posts de discussão aos eventos e se a matéria traz informação nova para a seleção (sem novidade, não entra) |
 | `story-digest.md` | A visão geral na página do fato (antes de mudar, compare versões lado a lado com a [avaliação da visão geral](story-digest-evaluation.md)) |
 | `report-period.md`, `report-period-sections.md` | O resumo geral e as introduções das seções dos resumos semanal e mensal (o diário é montado por regras, sem prompt) |
 | `translate-*.md` | Tradução do texto completo |

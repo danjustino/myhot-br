@@ -13,9 +13,33 @@ import { promptText } from "./prompts.ts";
 export const PREFILTER_SYSTEM = promptText("prefilter");
 export const UNDERSTAND_SYSTEM = promptText("understand");
 
-/** A body longer than this is cut (whole bodies are sent; a few run past the context). */
-export const MAX_BODY_CHARS = 60_000;
-const capBody = (s: string) => (s.length > MAX_BODY_CHARS ? s.slice(0, MAX_BODY_CHARS) : s);
+/** Long bodies are truncated head+tail (9,000 head + 3,000 tail codepoints) so opening facts and closing conditions both stay visible. */
+export const MAX_BODY_CHARS = 12_000;
+export const MAX_BODY_HEAD_CHARS = 9_000;
+export const MAX_BODY_TAIL_CHARS = 3_000;
+
+/** Codepoint-safe head+tail truncation that never splits UTF-16 surrogate pairs (e.g. emojis). */
+export function truncateBodyHeadTail(
+  s: string,
+  maxChars = MAX_BODY_CHARS,
+  headChars = MAX_BODY_HEAD_CHARS,
+  tailChars = MAX_BODY_TAIL_CHARS,
+): string {
+  const limit = Math.max(0, Math.floor(maxChars));
+  // UTF-16 length <= limit guarantees Unicode codepoint count <= limit without allocating.
+  if (s.length <= limit) return s;
+  const cps = Array.from(s);
+  if (cps.length <= limit) return s;
+  const head = Math.min(Math.max(0, Math.floor(headChars)), limit);
+  const tail = Math.min(Math.max(0, Math.floor(tailChars)), limit - head);
+  const omitted = cps.length - head - tail;
+  const headText = cps.slice(0, head).join("");
+  if (tail === 0) return `${headText}\n[O original tem ${cps.length} caracteres; os ${omitted} caracteres finais foram omitidos]`;
+  const tailText = cps.slice(cps.length - tail).join("");
+  return `${headText}\n\n[O original tem ${cps.length} caracteres; ${omitted} caracteres do meio foram omitidos aqui; abaixo, um trecho do final]\n\n${tailText}`;
+}
+
+const capBody = (s: string) => truncateBodyHeadTail(s);
 
 // Text helpers
 
@@ -87,11 +111,12 @@ export function renderContext(a: AnalyzeInputArticle, opts: { annotateQuoted?: b
   const quoted = a.xPost?.quoted?.text ? a.xPost.quoted : null;
   if (quoted) {
     const label = quoted.handle ? `@${quoted.handle}` : "post original";
+    const quotedBody = capBody(String(quoted.text));
     if (opts.annotateQuoted) {
       lines.push(`[Citação de ${label}] (o que segue é conteúdo de **outra pessoa** que o autor repostou/citou, não produção do próprio autor)`);
-      lines.push(String(quoted.text));
+      lines.push(quotedBody);
     } else {
-      lines.push(`[Citação de ${label}] ${quoted.text}`);
+      lines.push(`[Citação de ${label}] ${quotedBody}`);
     }
   }
   lines.push("");
@@ -152,6 +177,7 @@ export interface TranslateInput {
   quotedAuthor?: string;
   publishedAt?: Date;
   publicationTime?: string | null;
+  discoveredAt?: Date | null;
 }
 
 export function translateInputOf(a: AnalyzeInputArticle): TranslateInput {
@@ -169,6 +195,7 @@ export function translateInputOf(a: AnalyzeInputArticle): TranslateInput {
     quotedAuthor: a.xPost?.quoted?.handle ? String(a.xPost.quoted.handle) : undefined,
     publishedAt: a.publishedAt ?? undefined,
     publicationTime: a.publicationTime,
+    discoveredAt: a.discoveredAt ?? null,
   };
 }
 
@@ -268,6 +295,22 @@ const sourceName = (name?: string) => name?.trim() || "(não informada)";
 function anchorDate(d: Date | undefined): string {
   if (!d || Number.isNaN(d.getTime())) return "não informada";
   return beijingDate(d);
+}
+
+export function buildWritingDirectives(input: TranslateInput): string {
+  const isX = input.sourceKind === "x_search";
+  const short = isShortTweetInput(input);
+  const mode = short ? "short_post" : isX ? "long_post" : "article";
+  const lines = ["<writing>", `[modo do texto] ${mode}`];
+  // Never embed wall-clock `new Date()` here: cross-midnight retries must keep the exact same
+  // user prompt hash so completed structure_summarize_article receipts are reused without double billing.
+  if (mode === "article") {
+    const publishedDate = input.publicationTime?.length === 10 ? input.publicationTime : anchorDate(input.publishedAt);
+    const discoveredDate = input.discoveredAt && !Number.isNaN(input.discoveredAt.getTime()) ? beijingDate(input.discoveredAt) : null;
+    lines.push(`[Referência de data] Data de publicação do original: ${publishedDate}${discoveredDate ? `; data de coleta: ${discoveredDate}` : ""} (só para entender a ordem dos fatos; não converta tempo relativo em ano no resumo)`);
+  }
+  lines.push(identityPrompt(input), "</writing>");
+  return lines.join("\n");
 }
 
 export function buildArticlePrompt(input: TranslateInput): string {

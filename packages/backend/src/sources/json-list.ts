@@ -1,4 +1,5 @@
 // JSON sources: plain JSON APIs, JSON embedded in HTML (script tags, window variables).
+import { load } from "cheerio";
 import { credential } from "../config.ts";
 import { languageHeaders, requireOk } from "../lib/http-fetch.ts";
 import { JINA_PREFIX, jinaRead } from "../providers/jina.ts";
@@ -105,10 +106,14 @@ function embeddedJson(html: string, source: SourceRow): unknown {
     if (end > 0) return JSON.parse(html.slice(start, end));
     throw new FetchError(`window.${name} not terminated`);
   }
-  // html_json_key: scan JSON script blocks (e.g. __NEXT_DATA__) for the key.
+  // html_json_key: a JSON array can be named by its script's ID or by a key in the payload.
   const key = String(source.config.jsonKey);
   for (const m of html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/gi)) {
     const body = m[1]!.trim();
+    if (body.startsWith("[")) {
+      const script = load(m[0])("script[type='application/json']");
+      if (script.attr("id") === key) return { [key]: JSON.parse(body) };
+    }
     // Flight payloads carry the key escaped inside a string (\"items\").
     if (!body.includes(`"${key}"`) && !body.includes(`\\"${key}\\"`)) continue;
     const candidates = [body, body.replace(/^[^{[]*/, "").replace(/;?\s*$/, "")];
@@ -192,7 +197,7 @@ export async function readJsonList(source: SourceRow, opts: { force?: boolean } 
   let validator: ListingValidator | null = null;
   // A page that blocks our addresses can be read through Jina's rendered HTML, which keeps its scripts.
   if (embedded && url.startsWith(JINA_PREFIX)) {
-    text = (await jinaRead(url.slice(JINA_PREFIX.length), { purpose: "source_listing", subject: `source:${source.id}`, format: "html", perRead: true })).markdown;
+    text = (await jinaRead(url.slice(JINA_PREFIX.length), { purpose: "source_listing", subject: `source:${source.id}`, format: "html", removeSelector: "style,svg", perRead: true })).markdown;
   } else if (!url.startsWith(JINA_PREFIX) && method === "GET" && !c.bodyJson) {
     const cond = await fetchConditionalListing(url, source, headers, {
       force: opts.force,

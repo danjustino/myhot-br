@@ -28,7 +28,7 @@ docker compose up -d --build
 
 Depois, abra `http://endereço-do-servidor:3000`; o painel fica em `/admin`, com a senha do admin. Na primeira execução as fontes de exemplo são importadas e o conteúdo começa a aparecer em um ou dois minutos; os cerca de cem itens da primeira importação levam mais ou menos meia hora (cada um passa por triagem, nota, estrutura, título e resumo, e agrupamento).
 
-O `docker compose` sobe cinco contêineres: `db` (PostgreSQL 17), `setup` (a cada subida roda as migrações e os dados iniciais e termina), `api`, `worker` (coleta, processamento com modelos, tarefas agendadas) e `web` (site). O `web` só recebe a configuração do site, como endereço do site e da API, e lê a API por HTTP; banco, modelos, chaves do admin e volumes de dados ficam só com os contêineres do backend.
+O `docker compose` sobe quatro contêineres: `db` (PostgreSQL 17), `setup` (a cada subida roda as migrações e os dados iniciais e termina), `api` (um processo só serve o site renderizado no servidor, a API, o RSS e o MCP, na porta 3000) e `worker` (coleta, processamento com modelos, tarefas agendadas).
 
 ### Em servidores na China continental
 
@@ -45,7 +45,6 @@ Aponte o domínio para o servidor e defina no `.env`:
 SITE_URL=https://example.com
 SITE_DOMAIN=example.com
 PORT=127.0.0.1:3000        # a porta 3000 fica só para o Caddy local, sem acesso externo direto
-TRUST_PROXY=true           # o endereço do visitante vem do cabeçalho repassado pelo Caddy
 ```
 
 E suba com HTTPS; o Caddy pede e renova o certificado sozinho:
@@ -54,11 +53,15 @@ E suba com HTTPS; o Caddy pede e renova o certificado sozinho:
 docker compose --profile https up -d --build
 ```
 
-Se você já tem Nginx, dispense o Caddy: faça proxy reverso do site para `http://127.0.0.1:3000`, com `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` e `proxy_set_header X-Forwarded-Proto $scheme;` (o login do painel usa isso para saber se o acesso é HTTPS; sem ele, o cookie de login perde o Secure), e defina `TRUST_PROXY=true` no `.env`. O `SITE_URL` precisa ser o endereço que o leitor realmente usa: links gerados, RSS, imagens de compartilhamento e MCP dependem dele.
+Se você já tem Nginx, dispense o Caddy: faça proxy reverso do site para `http://127.0.0.1:3000`, com `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`, `proxy_set_header X-Forwarded-Proto $scheme;` (o login do painel usa isso para saber se o acesso é HTTPS; sem ele, o cookie de login perde o Secure) e `proxy_set_header X-Real-IP $remote_addr;`. O `SITE_URL` precisa ser o endereço que o leitor realmente usa: links gerados, RSS, imagens de compartilhamento e MCP dependem dele.
 
 Por padrão, o MCP aceita o host do `SITE_URL` e também `localhost`, `127.0.0.1` e `[::1]`. Hosts extras vão em `MCP_ALLOWED_HOSTS`, separados por vírgula, por exemplo `extra.example:8443,[2001:db8::1]`. Os nomes não diferenciam maiúsculas, IPv6 precisa de colchetes, e a porta decimal de 0 a 65535 é opcional e ignorada na comparação. Configurações com caminho, informação de usuário ou porta inválida não valem. Apelidos como `127.1` precisam ser listados explicitamente; isso só afeta a verificação do Host e não amplia a permissão de Origin do navegador.
 
 Com cache à frente, como Nginx ou CDN, respeite o prazo de cache devolvido pela aplicação (`Cache-Control`): páginas públicas, dados de navegação, API, RSS, Markdown dos itens, imagens de compartilhamento dos resumos, sitemap e as instruções de conexão `/api/v1/agent` e `/openapi-v1.json` (que também revalidam depois de cinco minutos) não devem ganhar prazo de cache maior, não devem servir conteúdo velho offline depois de vencer e não devem ter a idade recontada ao repassar respostas antigas; não deixe proxy e CDN empilharem cache de conteúdo dinâmico. O framework não administra a CDN do seu site nem limpa o cache dela.
+
+### Destinos de notificação
+
+O envio dos resumos para o Feishu precisa de `FEISHU_CONTENT_PUSH_ENABLED=true` (só em minúsculas) e do `FEISHU_REPORT_WEBHOOK_URL` do robô do grupo no `.env`, e do destino "Resumos diário, semanal e mensal (Feishu)" (chave `feishu-reports`) ativado em "Configurações → Destinos de notificação" no painel. O destino é criado desligado quando o worker sobe, e configurações existentes não são sobrescritas; definir o endereço e a chave geral não o ativa sozinho. Ele só envia a edição recém-publicada de cada resumo: o cartão do resumo diário traz um resumo curto de cada item com o link do original, é dividido em mais cartões quando fica longo, e todo cartão tem o botão para ler o resumo completo. Os outros destinos (grupos de conteúdo do Feishu e do DingTalk) são ativados no mesmo lugar.
 
 ### Atualizar
 
@@ -67,15 +70,23 @@ Faça antes o backup da seção [Backup](#backup). Com o build pronto, pare os s
 ```bash
 git pull
 docker compose build
-docker compose stop api worker web
+docker compose stop api worker
 docker compose run --rm setup && docker compose up -d
 ```
 
-Só suba os serviços depois que a migração der certo; se falhar, veja o erro antes de continuar. Sites com HTTPS continuam com `--profile https`. A API e o worker antigos precisam parar antes da migração: ela pode apagar tabelas e colunas, e o código antigo rodando daria erro; um desligamento normal do worker espera as chamadas pagas em andamento terminarem (até pouco mais de três minutos). Deploys sem Docker seguem a mesma ordem: backup, build, parar API/worker/web, migração (`scripts/migrate.ts`), dados iniciais (`scripts/seed.ts`) e subir.
+Só suba os serviços depois que a migração der certo; se falhar, veja o erro antes de continuar. Sites com HTTPS continuam com `--profile https`. A API e o worker antigos precisam parar antes da migração: ela pode apagar tabelas e colunas, e o código antigo rodando daria erro; um desligamento normal do worker espera as chamadas pagas em andamento terminarem (até pouco mais de três minutos). Deploys sem Docker seguem a mesma ordem: backup, build, parar API/worker, migração (`scripts/migrate.ts`), dados iniciais (`scripts/seed.ts`) e subir.
 
 Se uma migração nova encontrar uma trava longa, ela mostra o nome do arquivo e o tempo de espera esgotado; resolva primeiro a transação que segura a trava e rode o setup de novo, sem pular a migração nem alterar o registro de migrações. Uma criação de índice concorrente interrompida pode deixar um índice inválido: confira o objeto do erro, limpe esse índice com `DROP INDEX CONCURRENTLY <nome-do-índice>` e rode de novo; se houver um índice válido de mesmo nome com definição diferente, compare as diferenças antes. Essas proteções não mudam a ordem de atualização acima, e saltar de versões antigas ainda pode rodar migrações destrutivas do histórico.
 
 As notas abaixo trazem o que observar em cada atualização do framework original, da mais nova para a mais antiga.
+
+#### Site e API num processo só (11 de dezembro de 2026)
+
+Sem migração. A renderização do site no servidor passou para dentro de `apps/api/src/main.ts`; não há mais contêiner `web` nem `apps/web/server.ts`, e `API_FALLBACK_URL` e `TRUST_PROXY` deixaram de existir. No Docker, depois de atualizar, o contêiner `api` serve o site e todas as APIs na porta 3000 (`docker compose up -d --build --remove-orphans` remove o contêiner `web` antigo); proxies Nginx ou Caddy próprios que apontavam para `web:3000` devem passar a apontar para `api:3000`. Atrás de proxy, mande também o cabeçalho `X-Real-IP` com o endereço do visitante.
+
+#### Painel do admin (11 de dezembro de 2026)
+
+O framework original retirou o painel `/admin`, o `ADMIN_PASSWORD` e as rotas de escrita `/api/admin/*`, deixando a operação só por scripts em `packages/backend/src/admin/`. O MyHOT manteve o painel: `/admin`, a senha do admin e o `ADMIN` do `site/site.ts` continuam valendo, sem nada a fazer ao atualizar.
 
 #### Textos da interface em dois idiomas lado a lado (24 de novembro de 2026)
 
@@ -273,7 +284,7 @@ Os dados ficam em três volumes do Docker: `db` (banco), `data` (imagens enviada
 ### Ver os logs
 
 ```bash
-docker compose logs -f --tail 100 api worker web
+docker compose logs -f --tail 100 api worker
 ```
 
 A página "Execuções" do painel mostra o resultado mais recente de cada tarefa agendada, e a página "Fontes" mostra a situação da coleta de cada fonte.
@@ -313,7 +324,6 @@ Acrescente no `.env`:
 
 ```bash
 DATABASE_URL=postgres://seu-usuario@127.0.0.1:5432/myhot
-API_BASE_URL=http://127.0.0.1:3001
 ```
 
 E então:
@@ -323,13 +333,14 @@ node --env-file=.env scripts/migrate.ts
 node --env-file=.env scripts/seed.ts
 npm run build -w @aihot/web
 
-NODE_ENV=production node --env-file=.env apps/api/src/main.ts          # API, porta 3001
-NODE_ENV=production node --env-file=.env apps/worker/src/main.ts       # tarefas em segundo plano
-cd apps/web && NODE_ENV=production node --env-file=../../.env server.ts   # site, porta 3000
+NODE_ENV=production API_PORT=3000 node --env-file=.env apps/api/src/main.ts   # site e API, porta 3000
+NODE_ENV=production node --env-file=.env apps/worker/src/main.ts              # tarefas em segundo plano
 ```
 
-Os três processos precisam de `NODE_ENV=production`. Sem ele, api e worker rodam como desenvolvimento: não conferem as chaves de produção e a senha do admin na subida, e o login dispensado por `DEV_AUTH_ROLE` passa a valer.
+Os dois processos precisam de `NODE_ENV=production`. Sem ele, api e worker rodam como desenvolvimento: não conferem as chaves de produção e a senha do admin na subida, o login dispensado por `DEV_AUTH_ROLE` passa a valer, e sem build prévio do site só a API responde.
 
-Os três processos precisam ficar sempre no ar; em produção, use systemd ou pm2 (com `NODE_ENV=production` também na configuração). Ao parar o worker, dê 515 segundos a ele (`TimeoutStopSec=515` no systemd; `kill_timeout: 515000` e `treekill: false` no pm2), cobrindo os 470 segundos de esvaziamento da fila e a limpeza do banco; no systemd, defina também `KillMode=mixed`, para avisar só o processo principal que pare de pegar tarefas e deixar `pg_dump` e `tar` de um backup em andamento terminarem. Chamadas mortas antes da hora ficam com resultado incerto e só são repetidas depois de pelo menos meia hora, quando são liberadas sozinhas.
+Por padrão a própria API devolve os arquivos do cache de imagens. Em deploy próprio, só defina `MEDIA_ACCEL_REDIRECT=1` no ambiente da API quando um Nginx na mesma máquina, à frente dela, já tiver o repasse interno dos arquivos de cache e os cabeçalhos do proxy configurados.
+
+Os dois processos precisam ficar sempre no ar; em produção, use systemd ou pm2 (com `NODE_ENV=production` também na configuração). Ao parar o worker, dê 515 segundos a ele (`TimeoutStopSec=515` no systemd; `kill_timeout: 515000` e `treekill: false` no pm2), cobrindo os 470 segundos de esvaziamento da fila e a limpeza do banco; no systemd, defina também `KillMode=mixed`, para avisar só o processo principal que pare de pegar tarefas e deixar `pg_dump` e `tar` de um backup em andamento terminarem. Chamadas mortas antes da hora ficam com resultado incerto e só são repetidas depois de pelo menos meia hora, quando são liberadas sozinhas.
 
 Para desenvolvimento, com recarga automática: `npm run dev:api`, `npm run dev:worker`, `npm run dev:web`. Para entrar no painel sem login durante o desenvolvimento, defina `DEV_AUTH_ROLE=admin` no `.env` (a produção se recusa a subir assim).

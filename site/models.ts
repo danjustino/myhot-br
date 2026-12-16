@@ -66,6 +66,6 @@ export const PRESETS: Record<string, ModelPreset> = {
 
 /**
  * O modelo padrão de cada etapa (as etapas estão na página "Modelos e avaliação" do painel); o valor é um dos nomes acima ou default. Etapas não listadas usam default.
- * Exemplo: { score: "glm-5.3-flash-selection", groupReview: "mimo-v2.6-flash" }
+ * Exemplo: { score: "glm-5.3-flash-selection", group: "deepseek-flash" }
  */
 export const DEFAULTS: Record<string, string> = {};

@@ -28,9 +28,11 @@ import { sendAlert } from "../notify/feishu.ts";
 import { stepsOnService } from "../editorial/models.ts";
 import { backupConfigured, lastBackupStatus } from "./backup.ts";
 import { GROUPING_WARN_AFTER_MS, waitingSelectedNews } from "./grouping.ts";
+import { currentSignals } from "../events/hot.ts";
 import { upstreamFindings } from "../media/upstream.ts";
 import { serverModules } from "../modules.ts";
-import { awaitingRelease, providerAccessRefused } from "../providers/receipts.ts";
+import { ACCESS_RETRIES_EXHAUSTED, ACCESS_RETRY_INTERRUPTED, awaitingRelease, providerAccessRefused, settleInterruptedAccessRetries } from "../providers/receipts.ts";
+import { evidenceCondition, listedCondition, selectedCondition } from "../publication/scope.ts";
 import { SOURCE_PROBLEMS, sourceHealth } from "../sources/health.ts";
 
 const REPEAT_MS: Record<Exclude<Level, "later">, number> = { now: 3600_000, today: 24 * 3600_000 };
@@ -81,6 +83,7 @@ const INCIDENT_CHECKS: Check[] = [
 const ALL_CHECKS: Check[] = [
   ...INCIDENT_CHECKS,
   sourceFollowUps,
+  missedHotStories,
   baiduPushFailing,
   unknownOutcomes,
   waitingQueues,
@@ -94,9 +97,8 @@ export async function collectFindings(now = Date.now(), open?: AlertState): Prom
 
 async function readFindings(now: number, open?: AlertState, checks = ALL_CHECKS): Promise<FindingWithCoverage[]> {
   const announced = open ?? await alertState();
-  const out: FindingWithCoverage[] = [];
-  for (const check of checks) out.push(...(await check(now, announced)));
-  return out;
+  const batches = await Promise.all(checks.map((check) => check(now, announced)));
+  return batches.flat();
 }
 
 function withoutCoveredFindings(findings: FindingWithCoverage[]): Finding[] {
@@ -112,9 +114,13 @@ async function contentCollection(now: number, open: AlertState): Promise<Finding
     JOIN sources s ON s.id = a.source_id WHERE s.participation_mode = 'editorial' AND a.discovered_at > now() - interval '1 day'`;
   const quietFor = last?.at ? now - last.at.getTime() : Infinity;
   if (quietFor <= QUIET_MINUTES * 60_000) return [];
-  // Fetches still succeeding with nothing new is the sources being quiet, not collection stopping.
-  const [fetching] = quietFor <= QUIET_FETCHING_MINUTES * 60_000 ? await sql`SELECT 1 FROM fetch_runs f JOIN sources s ON s.id = f.source_id
-    WHERE s.participation_mode = 'editorial' AND f.status = 'ok' AND f.started_at > ${new Date(now - QUIET_MINUTES * 60_000)} LIMIT 1` : [];
+  // Fetches still succeeding with nothing new (including unchanged 304 heartbeats on sources.last_ok_at) is the sources being quiet, not collection stopping.
+  const quietSince = new Date(now - QUIET_MINUTES * 60_000);
+  const [fetching] = quietFor <= QUIET_FETCHING_MINUTES * 60_000 ? await sql`SELECT 1 WHERE
+    EXISTS (SELECT 1 FROM fetch_runs f JOIN sources s ON s.id = f.source_id
+      WHERE s.participation_mode = 'editorial' AND f.status = 'ok' AND f.started_at > ${quietSince})
+    OR EXISTS (SELECT 1 FROM sources s
+      WHERE s.enabled AND s.participation_mode = 'editorial' AND s.health = 'ok' AND s.last_ok_at > ${quietSince})` : [];
   if (fetching) return [];
   // A site without an enabled source has nothing to collect.
   const [anySource] = await sql`SELECT 1 FROM sources WHERE enabled AND participation_mode = 'editorial' LIMIT 1`;
@@ -189,7 +195,10 @@ async function sourcesFailing(now: number, open: AlertState): Promise<FindingWit
     detail,
     since,
   }];
-  const services = [...new Set(errors.map((e) => e.error.match(new RegExp(PROVIDER_ANSWER))?.[1]).filter((s): s is string => !!s))];
+  const providerError = new RegExp(PROVIDER_ANSWER);
+  const providerErrors = errors.filter((e) => providerError.test(e.error));
+  const services = [...new Set(providerErrors.map((e) => e.error.match(providerError)?.[1]).filter((s): s is string => !!s))];
+  const providerSince = new Date(Math.min(...providerErrors.map((e) => e.first.getTime())));
   const names = services.map(providerName).join(", ");
   const stops = services.map((s) => provider(s)?.stops).filter(Boolean).join(", ");
   return [{
@@ -197,11 +206,11 @@ async function sourcesFailing(now: number, open: AlertState): Promise<FindingWit
     level: "today",
     owner: "only",
     title: `${names} com falha; ${stops || "as fontes coletadas por ele não chegam"}`,
-    impact: `Das ${r.fetched} fontes coletadas recentemente, ${r.failing} falharam na última coleta, ${answered.length} delas por erro do ${names}; por enquanto o leitor não vê as novidades delas`,
+    impact: `Das ${r.fetched} fontes coletadas recentemente, ${r.failing} falharam na última coleta, ${answered.length} delas por erro do ${names}; por enquanto o conteúdo novo das fontes afetadas não chega`,
     heals: `Sim: quando o ${names} voltar, a coleta segue a programação, e o que saiu nesse intervalo chega com atraso`,
     action: "Nada a fazer, a falha é do serviço; quando voltar, chega outra notificação",
     detail,
-    since,
+    since: providerSince,
     settles: PROVIDER_OUTAGE_SETTLES_MS,
     // The provider alert already covers these failures. Other errors and other problems on the same
     // source still need their own follow-up (2026-11-23: 55 copies of a single SocialData outage).
@@ -343,9 +352,8 @@ async function baiduPushFailing(now: number): Promise<FollowUp[]> {
 
 /** What the site's modules find. */
 async function moduleAlerts(now: number): Promise<Finding[]> {
-  const out: Finding[] = [];
-  for (const m of serverModules()) if (m.alerts) out.push(...(await m.alerts(now)));
-  return out;
+  const batches = await Promise.all(serverModules().map((m) => (m.alerts ? m.alerts(now) : Promise.resolve([]))));
+  return batches.flat();
 }
 
 /**
@@ -358,6 +366,60 @@ async function sourceFollowUps(now: number): Promise<FollowUp[]> {
     key: `sources.${p.problem}.${s.id}`, level: "later", title: `${group.name} · fonte "${s.name}": ${p.title}`,
     detail: `${s.id}: ${p.describe(s)}; ${p.action}`, observedAt: p.observedAt(s) ?? undefined,
   }))));
+}
+
+/**
+ * Hot stories in the last 24 hours with broad independent participation (≥ 10), zero selected public
+ * reports and at most one editorial source: usually a missing official account or editorial blind spot.
+ * Stays agent-only in the 09:00 digest so the owner is never pinged while ops patrol can investigate.
+ */
+const HOT_BLIND_SPOT_PARTICIPANTS = 10;
+
+async function missedHotStories(now: number): Promise<FollowUp[]> {
+  if (!collectionEnabled() || !modelsOn()) return [];
+  const at = new Date(now);
+  const since = new Date(now - DAY_MS);
+  const rows = await sql<{ story_id: number; title: string; parts: number; ed_sources: number }[]>`
+    WITH hot AS (
+      SELECT cs.story_id, count(DISTINCT cs.participant_key)::int AS parts
+      FROM ${currentSignals()} cs
+      WHERE cs.observed_at > ${since} AND cs.observed_at <= ${at}
+      GROUP BY cs.story_id
+      HAVING count(DISTINCT cs.participant_key) >= ${HOT_BLIND_SPOT_PARTICIPANTS}
+    ),
+    blind AS (
+      SELECT h.story_id, st.title, h.parts,
+             (SELECT count(DISTINCT p.source_id)::int
+              FROM facts f JOIN fact_articles fa ON fa.fact_id = f.id
+              JOIN publications p ON p.article_id = fa.article_id
+              JOIN sources s ON s.id = p.source_id
+              WHERE f.story_id = h.story_id AND ${evidenceCondition()}
+                AND ${listedCondition(at)} AND NOT p.backfill
+                AND s.participation_mode = 'editorial' AND s.tier <> 'EXCLUDE_MP'
+                AND p.timeline_at <= ${at}) AS ed_sources
+      FROM hot h
+      JOIN stories st ON st.id = h.story_id AND st.merged_into IS NULL
+      WHERE NOT EXISTS (
+        SELECT 1 FROM facts f JOIN fact_articles fa ON fa.fact_id = f.id
+        JOIN publications p ON p.article_id = fa.article_id
+        WHERE f.story_id = h.story_id AND ${evidenceCondition()} AND ${selectedCondition(at)}
+      )
+    )
+    SELECT story_id, title, parts, ed_sources
+    FROM blind
+    WHERE ed_sources <= 1
+    ORDER BY parts DESC, story_id ASC`;
+  if (rows.length === 0) return [];
+  const shown = rows.slice(0, 5).map((r) => `s=${r.story_id} "${r.title.slice(0, 40)}" (${r.parts} participantes, ${r.ed_sources} fonte(s) editorial(is))`).join("; ");
+  const extra = rows.length > 5 ? `; mais ${rows.length - 5} (${rows.slice(5).map((r) => `s=${r.story_id}`).join(", ")})` : "";
+  return [{
+    key: "hot.blind-spot",
+    level: "later",
+    agentOnly: true,
+    agentType: "alert.hot-coverage",
+    title: `${rows.length} evento(s) em alta sem seleção nem cobertura suficiente de fontes editoriais`,
+    detail: `${shown}${extra}; verifique se falta fonte oficial, se a fonte está sem empresa dona vinculada ou se a coleta do original está bloqueada`,
+  }];
 }
 
 /** Paid requests and content-group pushes whose outcome is not known yet. */
@@ -387,9 +449,8 @@ async function waitingQueues(now: number): Promise<FollowUp[]> {
 
 /** The site's modules' follow-ups. */
 async function moduleFollowUps(now: number): Promise<FollowUp[]> {
-  const out: FollowUp[] = [];
-  for (const m of serverModules()) if (m.followUps) out.push(...(await m.followUps(now)));
-  return out;
+  const batches = await Promise.all(serverModules().map((m) => (m.followUps ? m.followUps(now) : Promise.resolve([]))));
+  return batches.flat();
 }
 
 /** Current routing describes possible impact; recent failed calls do not prove every step has stopped. */
@@ -406,7 +467,6 @@ const PROVIDERS: Record<string, { name: string; where: string; stops?: string }>
   mimo: { name: "Xiaomi MiMo", where: "a plataforma aberta Xiaomi MiMo" },
   socialdata: { name: "SocialData", stops: "o conteúdo novo do X (Twitter) não chega", where: "o painel da SocialData" },
   jina: { name: "Jina", stops: "alguns artigos ficam sem texto completo", where: "o painel da Jina" },
-  dajiala: { name: "Dajiala", stops: "os artigos novos de contas do WeChat não chegam", where: "o painel da Dajiala" },
 };
 const provider = (service: string) => serverModules().find((module) => module.providers?.[service])?.providers?.[service] ?? PROVIDERS[service];
 export const providerName = (service: string) => provider(service)?.name ?? service;
@@ -417,6 +477,7 @@ export const providerStops = async (service: string, models?: ReadonlySet<string
 export const providerConsole = (service: string) => provider(service)?.where ?? `o painel de ${service}`;
 
 const REFUSED_PREFIX = "provider.refused.";
+const ACCESS_TITLE = "Alibaba Cloud Model Studio avisa que o modelo não está ativado";
 
 /** Paid services that refuse us (no balance, a dead key), and daily budgets used up. */
 async function providerFindings(now: number, open: AlertState): Promise<Finding[]> {
@@ -427,11 +488,17 @@ async function providerFindings(now: number, open: AlertState): Promise<Finding[
     WHERE status = 'failed' AND (started_at > ${new Date(now - 3600_000)} OR service = ANY(${ongoing})) AND error IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM receipt_attempts good WHERE good.service = a.service AND good.model IS NOT DISTINCT FROM a.model AND good.status = 'received' AND good.started_at > a.started_at)
     GROUP BY service, model, error ORDER BY latest DESC`;
-  const models = new Map<string, { service: string; model: string | null; n: number; last: string; latest: number }>();
+  const models = new Map<string, { service: string; model: string | null; n: number; last: string; latest: number; accessOnly: boolean }>();
   for (const p of failures) {
-    if (!providerAccessRefused(p.service, p.error)) continue;
+    const accessOnly = p.error === ACCESS_RETRY_INTERRUPTED || p.error.startsWith(ACCESS_RETRIES_EXHAUSTED);
+    if (!accessOnly && !providerAccessRefused(p.service, p.error)) continue;
     const key = `${REFUSED_PREFIX}${p.service}${p.model === null ? "" : `:${encodeURIComponent(p.model)}`}`;
-    const summary = models.get(key) ?? { service: p.service, model: p.model, n: 0, last: p.error.slice(0, 200), latest: p.latest.getTime() };
+    const summary = models.get(key) ?? { service: p.service, model: p.model, n: 0, last: p.error.slice(0, 200), latest: p.latest.getTime(), accessOnly };
+    // A second request reporting a model denial cannot displace an unresolved account refusal.
+    if (summary.accessOnly && !accessOnly) {
+      summary.accessOnly = false;
+      summary.last = p.error.slice(0, 200);
+    }
     summary.n += p.n;
     models.set(key, summary);
   }
@@ -440,15 +507,18 @@ async function providerFindings(now: number, open: AlertState): Promise<Finding[
     const service = p.service;
     const scope = p.model === null ? undefined : new Set([p.model]);
     const unused = scope && !provider(service)?.stops && !(await stepsOnService(service, scope)).length;
+    const title = p.accessOnly ? ACCESS_TITLE : `${providerName(service)} está recusando chamadas; confira a conta ou o saldo`;
     out.push({
       key,
       level: unused ? "later" : "today",
       ...(unused ? {} : { owner: true as const }),
-      title: unused ? `Restrição antiga de modelo em ${providerName(service)} ainda não verificada` : `${providerName(service)} está recusando chamadas; confira a conta ou o saldo`,
+      title: unused ? `Restrição antiga de modelo em ${providerName(service)} ainda não verificada` : title,
       impact: unused ? "Nenhuma etapa atual usa esses modelos restritos; a restrição antiga continua sem verificação" : await providerStops(service, scope),
-      heals: "Primeiro é preciso restaurar o acesso, depois confirmar que as tarefas com falha foram retomadas",
-      action: `Veja saldo, plano e limite de gastos em ${providerConsole(service)}; depois de recarregar ou restaurar, peça para a IA verificar as chamadas e refazer as tarefas que falharam (se o painel parecer normal, mande isto para a IA investigar)`,
-      detail: `${p.model !== null ? `Modelo ${p.model}; ` : ""}${p.n} recusa(s) desde o último sucesso, ainda sem nova chamada bem-sucedida: ${p.last}`,
+      heals: p.accessOnly
+        ? (p.last === ACCESS_RETRY_INTERRUPTED ? "A nova tentativa automática foi interrompida; a volta ainda não foi confirmada" : "Duas novas tentativas automáticas também foram recusadas; confira a permissão de acesso")
+        : "Primeiro é preciso restaurar o acesso, depois confirmar que as tarefas com falha foram retomadas",
+      action: p.accessOnly ? "Confira a permissão de acesso ao modelo no console do Alibaba Cloud Model Studio; depois de restaurar, peça para a IA verificar as chamadas e refazer as tarefas que falharam" : `Veja saldo, plano e limite de gastos em ${providerConsole(service)}; depois de recarregar ou restaurar, peça para a IA verificar as chamadas e refazer as tarefas que falharam (se o painel parecer normal, mande isto para a IA investigar)`,
+      detail: `${p.model !== null ? `Modelo ${p.model}; ` : ""}${p.n} requisição(ões) recusada(s) no fim desde o último sucesso, ainda sem nova chamada bem-sucedida: ${p.last}`,
     });
   }
   const capped = await sql<{ service: string; per_day: number; used: number }[]>`
@@ -596,6 +666,7 @@ async function settleDailies(open: AlertState, found: Set<string>, now: number):
  * Every 10 minutes: new problems and recoveries of the now/today levels go out; follow-ups wait for 09:00.
  */
 export async function checkAlerts(now = Date.now()) {
+  await settleInterruptedAccessRetries(now);
   const state = await alertState();
   const all = withoutCoveredFindings(await readFindings(now, state, INCIDENT_CHECKS));
   const handing = agentConfigured() && !all.some((f) => f.key === "webhook.transport");
@@ -648,7 +719,8 @@ export async function checkAlerts(now = Date.now()) {
         continue;
       }
     }
-    if (open?.sentAt && now - Date.parse(open.sentAt) <= REPEAT_MS[f.level] && !escalated(open, f)) continue;
+    const accountRefusal = f.key.startsWith(REFUSED_PREFIX) && open?.title === ACCESS_TITLE && f.title !== ACCESS_TITLE;
+    if (open?.sentAt && now - Date.parse(open.sentAt) <= REPEAT_MS[f.level] && !escalated(open, f) && !accountRefusal) continue;
     const since = open ? new Date(open.since) : (f.since ?? new Date(now));
     // Claim AI was notified only after the hub actually accepts this incident's wake; persist the occurrence
     // timestamp first so a failed owner send or crash after waking cannot mint a second incident ID on retry.

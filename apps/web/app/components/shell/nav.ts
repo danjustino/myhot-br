@@ -18,6 +18,8 @@ export interface NavItem {
   covers?: string[];
   /** Shows the unread dot while the changelog has news. */
   changelog?: boolean;
+  /** Keep crawlers from wasting budget on utility/disallowed entries (e.g. /starred, /feedback). */
+  nofollow?: boolean;
 }
 
 /** A sidebar section; one without a title sits apart by a line (the last one: "更多" there would name the 更多 menu below it). */
@@ -33,7 +35,7 @@ const SECTIONS: Section[] = [
       { to: "/hot", label: L("Em alta", "Trending"), icon: IconFlame },
       { to: "/daily", label: L(withSubject("Resumo diário"), `${SITE.subject} Daily`), icon: IconDoc, covers: ["/weekly", "/monthly"] },
       { to: "/topics", label: L("Temas", "Topics"), icon: IconGrid },
-      { to: "/starred", label: L("Salvos", "Saved"), icon: IconBookmark },
+      { to: "/starred", label: L("Salvos", "Saved"), icon: IconBookmark, nofollow: true },
     ],
   },
   {
@@ -42,7 +44,7 @@ const SECTIONS: Section[] = [
       { to: "/agent", label: L("Integração com agentes", "For Agents"), icon: IconPlug },
       { to: "/about", label: L("Sobre", "About"), icon: IconHeart },
       { to: "/changelog", label: L("Novidades do site", "Changelog"), icon: IconSparkles, changelog: true },
-      { to: "/feedback", label: L("Feedback", "Feedback"), icon: IconMessage },
+      { to: "/feedback", label: L("Feedback", "Feedback"), icon: IconMessage, nofollow: true },
     ],
   },
 ];
@@ -146,7 +148,7 @@ const ENGINE_TABS: Tab[] = [
 /** The tab bar: the engine's, the modules' before 我的. */
 export function tabs(locale: Locale): Tab[] {
   const modules = webModules().flatMap((m) => m.tabs ?? []).filter((t) => inLanguage(t.to, locale));
-  return [...ENGINE_TABS.slice(0, -1).filter((t) => inNav(t.to)), ...modules, ENGINE_TABS.at(-1)!];
+  return [...ENGINE_TABS.slice(0, -1).filter((t) => inNav(t.to)), ...modules, ENGINE_TABS[ENGINE_TABS.length - 1]!];
 }
 
 /**
