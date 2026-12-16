@@ -135,12 +135,12 @@ test("desktop: the developments stay folded behind one toggle beside the other r
     // With its development named, a row that has no other report offers none.
     const lone = page.locator("article", { has: page.getByRole("heading", { name: "只有一条进展的事" }) });
     await expect(lone.getByRole("button", { name: "1 desdobramento" }).filter({ visible: true })).toBeVisible();
-    assert.equal(await lone.getByRole("button", { name: /报道/ }).filter({ visible: true }).count(), 0);
+    assert.equal(await lone.getByRole("button", { name: /noticiaram|matérias/ }).filter({ visible: true }).count(), 0);
 
     // The list is read again under the open panels and the row folds one more fact: its other reports are
     // read at their new address, not left as an open panel with nothing in it.
     grown = true;
-    await page.getByRole("link", { name: /首页$/ }).filter({ visible: true }).first().click();
+    await page.getByRole("link", { name: /^Página inicial do / }).filter({ visible: true }).first().click();
     await expect(row.getByRole("button", { name: "3 desdobramentos" }).filter({ visible: true })).toHaveAttribute("aria-expanded", "true");
     await expect(row.getByRole("link", { name: "评测后的新报道", exact: true })).toBeVisible();
     assert.deepEqual(reportQueries.splice(0), ["f-listing,f-search,f-review"]);
