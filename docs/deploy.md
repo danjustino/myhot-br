@@ -80,6 +80,10 @@ Se uma migração nova encontrar uma trava longa, ela mostra o nome do arquivo e
 
 As notas abaixo trazem o que observar em cada atualização do framework original, da mais nova para a mais antiga.
 
+#### Categoria líder do alinhamento de lançamentos no resumo diário (16 de dezembro de 2026)
+
+Sem migração. O `RELEASE` em `industry/taxonomy.ts` ganhou o campo opcional `leadCategory`: a categoria em que esse tipo de lançamento costuma aparecer primeiro. Quando o mesmo fato tem uma matéria oficial de lançamento, o resumo diário conta o evento como lançamento. Sem o campo, não há esse alinhamento. No MyHOT é `dispositivos`, e só entram posts que ainda não têm a tag de lançamento.
+
 #### Site e API num processo só (11 de dezembro de 2026)
 
 Sem migração. A renderização do site no servidor passou para dentro de `apps/api/src/main.ts`; não há mais contêiner `web` nem `apps/web/server.ts`, e `API_FALLBACK_URL` e `TRUST_PROXY` deixaram de existir. No Docker, depois de atualizar, o contêiner `api` serve o site e todas as APIs na porta 3000 (`docker compose up -d --build --remove-orphans` remove o contêiner `web` antigo); proxies Nginx ou Caddy próprios que apontavam para `web:3000` devem passar a apontar para `api:3000`. Atrás de proxy, mande também o cabeçalho `X-Real-IP` com o endereço do visitante.
